@@ -44,6 +44,9 @@ export function applyChange(list: FeedItem[], e: ServerEvent): FeedItem[] {
     const gone = new Set(e.ids);
     return list.some((m) => gone.has(m.id)) ? list.filter((m) => !gone.has(m.id)) : list;
   }
+  if (e.type === 'chat-removed') {
+    return list.some((m) => m.chatId === e.chatId) ? list.filter((m) => m.chatId !== e.chatId) : list;
+  }
   return list;
 }
 

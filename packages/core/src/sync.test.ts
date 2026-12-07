@@ -99,6 +99,28 @@ describe('live sync: reads, edits, deletes', () => {
     expect(store.getChat('fake:1/c')!.unread).toBe(0);
     expect(events.some((e) => e.type === 'chat' && e.chat.unread === 0)).toBe(true);
   });
+  it('drops a chat the user left, with its messages', async () => {
+    await setup();
+    fake.emitter.emit('chatRemoved', 'fake:1/c');
+    expect(store.getChat('fake:1/c')).toBeUndefined();
+    expect(store.feedItem('fake:1/c/1')).toBeUndefined();
+    expect(events).toEqual([{ type: 'chat-removed', chatId: 'fake:1/c' }]);
+  });
+
+  it('on resync, prunes stored chats the network no longer lists', async () => {
+    await setup();
+    const other = { ...fake.chat, id: 'fake:2/x', accountId: 'fake:2' };
+    store.upsertChat(other);
+    // Left while the app was closed: listChats no longer returns it.
+    fake.chat = { ...fake.chat, id: 'fake:1/d' };
+    fake.msgs = [];
+    await fake.connect();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(store.getChat('fake:1/c')).toBeUndefined();
+    expect(store.getChat('fake:1/d')).toBeDefined();
+    expect(store.getChat('fake:2/x')).toBeDefined(); // other accounts untouched
+    expect(events).toContainEqual({ type: 'chat-removed', chatId: 'fake:1/c' });
+  });
 });
 
 describe('store migration', () => {

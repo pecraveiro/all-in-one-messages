@@ -92,13 +92,20 @@ export class Store {
       .run(c.id, c.accountId, c.network, c.title, c.type, c.unread, c.lastMessageAt);
   }
 
+  /** Stores a message; a fresh copy from the network refreshes the stored one (text, author, files). */
   insertMessage(m: Message) {
     this.db
       .prepare(
-        `INSERT OR IGNORE INTO messages (id, chat_id, account_id, network, author, text, attachments, ts, outgoing)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO messages (id, chat_id, account_id, network, author, text, attachments, ts, outgoing, edited_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           author = excluded.author, text = excluded.text, attachments = excluded.attachments,
+           edited_at = COALESCE(excluded.edited_at, messages.edited_at)`,
       )
-      .run(m.id, m.chatId, m.accountId, m.network, m.author, m.text, JSON.stringify(m.attachments), m.ts, m.outgoing ? 1 : 0);
+      .run(
+        m.id, m.chatId, m.accountId, m.network, m.author, m.text, JSON.stringify(m.attachments), m.ts,
+        m.outgoing ? 1 : 0, m.editedAt ?? null,
+      );
   }
 
   /** Applies an edit to a stored message; returns false if it is not stored. */
@@ -122,6 +129,24 @@ export class Store {
       throw e;
     }
     return deleted;
+  }
+
+  /** Removes a chat and all its messages. */
+  deleteChat(id: string) {
+    this.db.exec('BEGIN');
+    try {
+      this.db.prepare('DELETE FROM messages WHERE chat_id = ?').run(id);
+      this.db.prepare('DELETE FROM chats WHERE id = ?').run(id);
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+
+  /** Ids of an account's stored chats. */
+  chatIds(accountId: string): string[] {
+    return (this.db.prepare('SELECT id FROM chats WHERE account_id = ?').all(accountId) as { id: string }[]).map((r) => r.id);
   }
 
   getChat(id: string): Chat | undefined {

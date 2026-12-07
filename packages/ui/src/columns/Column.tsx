@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, applyChange, matches, NETWORKS, type Chat, type Column as ColumnModel, type FeedItem, type ServerEvent } from '../api';
+import { api, applyChange, matches, type Chat, type Column as ColumnModel, type FeedItem, type ServerEvent } from '../api';
 import { useLiveEvent } from '../live';
 import { Composer } from '../thread/Composer';
 import { MessageCard, NetworkDot, timeLabel } from './MessageCard';
+import { NetworkIcon } from '../icons';
 
 interface Props {
   column: ColumnModel;
@@ -14,11 +15,10 @@ interface Props {
 }
 
 export function Column({ column, reloadKey, onOpenChat, onMove, onRemove }: Props) {
-  const net = column.filter.network && NETWORKS[column.filter.network];
   return (
-    <section className="flex h-full w-[340px] shrink-0 flex-col border-r border-zinc-800 bg-zinc-950">
+    <section id={`column-${column.id}`} className="flex h-full w-[340px] shrink-0 flex-col border-r border-zinc-800 bg-zinc-950">
       <header className="group flex items-center gap-2 border-b border-zinc-800 px-3 py-3">
-        {net && <span className="size-2.5 rounded-full" style={{ background: net.color }} />}
+        {column.filter.network && <NetworkIcon network={column.filter.network} size={16} />}
         <h2 className="truncate text-sm font-semibold">{column.title}</h2>
         <div className="ml-auto flex gap-1 text-zinc-500 opacity-0 transition group-hover:opacity-100">
           <IconButton label="Mover para a esquerda" onClick={() => onMove(-1)}>‹</IconButton>
@@ -58,7 +58,7 @@ function FeedBody({ column, reloadKey, onOpenChat }: { column: ColumnModel; relo
 
   const onEvent = useCallback(
     (e: ServerEvent) => {
-      if (e.type === 'message-updated' || e.type === 'messages-deleted') return setItems((prev) => applyChange(prev, e));
+      if (e.type === 'message-updated' || e.type === 'messages-deleted' || e.type === 'chat-removed') return setItems((prev) => applyChange(prev, e));
       if (e.type !== 'message' || !matches(column.filter, e.item)) return;
       setItems((prev) => (prev.some((m) => m.id === e.item.id) ? prev : [e.item, ...prev]));
     },
@@ -107,6 +107,7 @@ function UnreadBody({ column, reloadKey, onOpenChat }: { column: ColumnModel; re
 
   const onEvent = useCallback(
     (e: ServerEvent) => {
+      if (e.type === 'chat-removed') return setChats((prev) => prev.filter((p) => p.id !== e.chatId));
       if (e.type !== 'chat') return;
       const c = e.chat;
       const f = column.filter;

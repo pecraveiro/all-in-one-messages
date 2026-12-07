@@ -1,4 +1,5 @@
-import { NETWORKS, type FeedItem } from '../api';
+import type { FeedItem } from '../api';
+import { NetworkIcon } from '../icons';
 import { Attachments } from './Attachments';
 
 export const timeLabel = (ts: number) => {
@@ -10,8 +11,7 @@ export const timeLabel = (ts: number) => {
 };
 
 export function NetworkDot({ network }: { network: FeedItem['network'] }) {
-  const n = NETWORKS[network];
-  return <span title={n.label} className="inline-block size-2 shrink-0 rounded-full" style={{ background: n.color }} />;
+  return <NetworkIcon network={network} size={14} />;
 }
 
 export function MessageCard({ item, onOpen, showChat = true }: { item: FeedItem; onOpen?: () => void; showChat?: boolean }) {

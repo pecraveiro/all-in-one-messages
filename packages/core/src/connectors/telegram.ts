@@ -118,7 +118,8 @@ export class TelegramConnector implements Connector {
   }
 
   async listChats() {
-    const dialogs = await this.client!.getDialogs({ limit: 200 });
+    // Every dialog, not just the latest: the hub drops stored chats missing here.
+    const dialogs = await this.client!.getDialogs({});
     const chats: Chat[] = [];
     for (const d of dialogs) {
       if (!d.id || !d.entity) continue;
@@ -173,7 +174,9 @@ export class TelegramConnector implements Connector {
 
   /** Read receipts from other devices, edits and deletions. */
   private onRawUpdate(u: Api.TypeUpdate) {
-    if (u instanceof Api.UpdateReadHistoryInbox) {
+    if (u instanceof Api.UpdateChannel) {
+      void this.checkChannel(u.channelId);
+    } else if (u instanceof Api.UpdateReadHistoryInbox) {
       this.setUnread(utils.getPeerId(u.peer), u.stillUnreadCount);
     } else if (u instanceof Api.UpdateReadChannelInbox) {
       this.setUnread(utils.getPeerId(new Api.PeerChannel({ channelId: u.channelId })), u.stillUnreadCount);
@@ -196,6 +199,24 @@ export class TelegramConnector implements Connector {
       }
       this.emitter.emit('messagesDeleted', ids);
     }
+  }
+
+  /** Telegram sends UpdateChannel when we join or leave a channel/supergroup. */
+  private async checkChannel(channelId: Api.long) {
+    const native = utils.getPeerId(new Api.PeerChannel({ channelId }));
+    const chatId = `${this.account.id}/${native}`;
+    if (!this.chats.has(chatId)) return;
+    let gone: boolean;
+    try {
+      const entity = await this.client!.getEntity(new Api.PeerChannel({ channelId }));
+      gone = entity instanceof Api.ChannelForbidden || (entity instanceof Api.Channel && Boolean(entity.left));
+    } catch {
+      gone = true; // CHANNEL_PRIVATE: no longer a member.
+    }
+    if (!gone) return;
+    this.chats.delete(chatId);
+    this.entities.delete(native);
+    this.emitter.emit('chatRemoved', chatId);
   }
 
   private setUnread(native: string, unread: number) {

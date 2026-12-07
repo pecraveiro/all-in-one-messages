@@ -94,6 +94,8 @@ export type ServerEvent =
   | { type: 'chat'; chat: Chat }
   | { type: 'message-updated'; item: FeedItem }
   | { type: 'messages-deleted'; ids: string[] }
+  /** The user left or deleted the chat: drop it and its messages. */
+  | { type: 'chat-removed'; chatId: string }
   | { type: 'account'; account: Account }
   /** An account finished loading its chats and history: columns should refetch. */
   | { type: 'synced'; accountId: string };

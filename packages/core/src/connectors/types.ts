@@ -16,6 +16,8 @@ export interface ConnectorEvents {
    */
   messagesDeleted: (ids: string[]) => void;
   chat: (chat: Chat) => void;
+  /** The user left or deleted a chat (global id). */
+  chatRemoved: (chatId: string) => void;
   status: (account: Account) => void;
 }
 

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, applyChange, NETWORKS, type Chat, type FeedItem, type ServerEvent } from '../api';
+import { api, applyChange, type Chat, type FeedItem, type ServerEvent } from '../api';
 import { useLiveEvent } from '../live';
 import { Attachments } from '../columns/Attachments';
 import { timeLabel } from '../columns/MessageCard';
 import { Composer } from './Composer';
+import { NetworkIcon } from '../icons';
 
 /** Side panel with a single conversation, oldest message at the top. */
 export function ThreadPanel({ chatId, onClose, onPin }: { chatId: string; onClose: () => void; onPin: (chat: Chat) => void }) {
@@ -31,18 +32,17 @@ export function ThreadPanel({ chatId, onClose, onPin }: { chatId: string; onClos
         if (!e.item.outgoing) api.markRead(chatId).catch(() => {});
       }
       if (e.type === 'chat' && e.chat.id === chatId) setChat(e.chat);
+      if (e.type === 'chat-removed' && e.chatId === chatId) onClose();
       if (e.type === 'message-updated' || e.type === 'messages-deleted') setMessages((prev) => applyChange(prev, e));
     },
-    [chatId],
+    [chatId, onClose],
   );
   useLiveEvent(onEvent);
-
-  const net = chat && NETWORKS[chat.network];
 
   return (
     <aside className="flex h-full w-[420px] shrink-0 flex-col border-l border-zinc-800 bg-zinc-900/60">
       <header className="flex items-center gap-2 border-b border-zinc-800 px-4 py-3">
-        {net && <span className="size-2.5 rounded-full" style={{ background: net.color }} title={net.label} />}
+        {chat && <NetworkIcon network={chat.network} size={18} />}
         <h2 className="truncate font-semibold">{chat?.title ?? '…'}</h2>
         <div className="ml-auto flex gap-1">
           {chat && (

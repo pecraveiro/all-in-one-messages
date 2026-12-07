@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, NETWORKS, type Account } from './api';
+import { NetworkIcon } from './icons';
 
 const COPY = {
   phone: {
@@ -67,7 +68,7 @@ export function LoginDialog({ account, onClose }: { account: Account; onClose: (
         className="w-96 rounded-xl border border-zinc-700 bg-zinc-900 p-6 shadow-2xl"
       >
         <div className="mb-4 flex items-center gap-2 text-sm text-zinc-400">
-          <span className="size-2.5 rounded-full" style={{ background: NETWORKS[account.network].color }} />
+          <NetworkIcon network={account.network} size={16} />
           Conectar {NETWORKS[account.network].label}
         </div>
         <h2 className="text-lg font-semibold">{copy.title}</h2>

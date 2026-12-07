@@ -34,6 +34,7 @@ export class Hub {
       if (account.status === 'connected') this.syncs.set(accountId, this.sync(connector));
     });
     connector.on('chat', (chat) => this.saveChat(chat));
+    connector.on('chatRemoved', (chatId) => this.removeChat(chatId));
     connector.on('messageUpdated', (msg) => {
       if (!this.store.updateMessage(msg)) return;
       const item = this.store.feedItem(msg.id);
@@ -53,11 +54,21 @@ export class Hub {
     await this.syncs.get(accountId);
   }
 
+  private removeChat(chatId: string) {
+    if (!this.store.getChat(chatId)) return;
+    this.store.deleteChat(chatId);
+    this.emit({ type: 'chat-removed', chatId });
+  }
+
   /** Initial sync: chats plus their latest messages. */
   private async sync(connector: Connector) {
     try {
       const chats = await connector.listChats();
       for (const chat of chats) this.saveChat(chat);
+      // listChats is the full list: anything else stored was left or deleted
+      // while the app was closed.
+      const live = new Set(chats.map((c) => c.id));
+      for (const id of this.store.chatIds(connector.account.id)) if (!live.has(id)) this.removeChat(id);
       // Most recent chats first so the columns fill up quickly.
       for (const chat of chats.sort((a, b) => b.lastMessageAt - a.lastMessageAt).slice(0, 60)) {
         for (const msg of await connector.getMessages(chat.id, { limit: 20 })) this.store.insertMessage(msg);

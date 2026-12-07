@@ -22,6 +22,11 @@ describe('slack mapping', () => {
     expect(mentionedUsers('<@U1> e <@W2|bia>')).toEqual(['U1', 'W2']);
   });
 
+  it('turns emoji codes into emoji and keeps custom ones', () => {
+    expect(mrkdwnToText(':package: 478 :small_orange_diamond: ok :+1::skin-tone-2:', nameOf)).toBe('📦 478 🔸 ok 👍🏻');
+    expect(mrkdwnToText(':party_parrot: às 10:30:00', nameOf)).toBe(':party_parrot: às 10:30:00');
+  });
+
   it('maps messages: author, outgoing, edits, files', () => {
     const m = mapSlackMessage('slack:main', 'C1', { user: 'U1', text: 'oi', ts: '1700000000.000100', edited: { ts: '1700000005.000000' } }, 'ME', nameOf);
     expect(m).toMatchObject({

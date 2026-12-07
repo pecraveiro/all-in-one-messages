@@ -1,5 +1,6 @@
 import type { Attachment, Chat, ChatType, Message } from '../model.js';
 import { chatGlobalId, messageGlobalId } from '../model.js';
+import { replaceEmoji } from './slack-emoji.js';
 
 // Pure mapping from Slack Web API objects to the unified model.
 
@@ -77,7 +78,7 @@ export function mrkdwnToText(text: string, nameOf: NameOf): string {
     if (target.startsWith('mailto:')) return label ?? target.slice(7);
     return label && label !== target ? `${label} (${target})` : target;
   });
-  return out.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  return replaceEmoji(out).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 }
 
 const kindOf = (mime = ''): Attachment['kind'] =>
