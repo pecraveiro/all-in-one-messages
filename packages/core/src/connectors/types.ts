@@ -1,4 +1,4 @@
-import type { Account, Chat, Message } from '../model.js';
+import type { Account, Attachment, Chat, Message } from '../model.js';
 
 export interface MediaFile {
   data: Buffer;
@@ -36,7 +36,7 @@ export interface Connector {
   /** Answers the current login prompt (phone, code or password). */
   submitLogin?(value: string): void;
   /** Downloads the media of a message (by global id), for the /api/media endpoint. */
-  downloadMedia?(messageId: string): Promise<MediaFile | undefined>;
+  downloadMedia?(messageId: string, attachment?: Attachment): Promise<MediaFile | undefined>;
   /** Abandons the current login and starts over from the first step (e.g. wrong phone). */
   restartLogin?(): void;
   on<E extends keyof ConnectorEvents>(event: E, listener: ConnectorEvents[E]): void;

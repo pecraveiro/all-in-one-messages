@@ -46,6 +46,8 @@ export interface Attachment {
   mime?: string;
   /** Bytes. */
   size?: number;
+  /** Connector-private locator for downloading (e.g. Slack's url_private). Useless without the account's token. */
+  ref?: string;
 }
 
 export interface Message {

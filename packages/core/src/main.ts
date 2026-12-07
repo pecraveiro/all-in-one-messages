@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { DemoConnector } from './connectors/demo.js';
+import { SlackConnector } from './connectors/slack.js';
 import { TelegramConnector } from './connectors/telegram.js';
 import type { Connector } from './connectors/types.js';
 import { Hub } from './hub.js';
@@ -34,6 +35,9 @@ if (process.env.TELEGRAM_API_ID && process.env.TELEGRAM_API_HASH) {
       sessionFile: join(dataDir, 'telegram.session'),
     }),
   );
+}
+if (process.env.SLACK_USER_TOKEN && process.env.SLACK_APP_TOKEN) {
+  connectors.push(new SlackConnector({ userToken: process.env.SLACK_USER_TOKEN, appToken: process.env.SLACK_APP_TOKEN }));
 }
 // The demo network fills the UI when nothing real is configured; force it with ALLINONE_DEMO=1/0.
 const demo = process.env.ALLINONE_DEMO ?? (connectors.length ? '0' : '1');

@@ -20,6 +20,15 @@ TELEGRAM_API_HASH=...
 
 No primeiro `npm run dev`, a UI pede telefone, código e senha 2FA (se houver). A sessão fica em `~/.allinone/telegram.session` (permissão 600); para deslogar, apague esse arquivo.
 
+### Slack
+
+Crie um app em https://api.slack.com/apps com **Paste a manifest** (escopos de *usuário* `channels/groups/im/mpim:history` e `:read`, `users:read`, `chat:write`, `files:read`; `user_events` `message.*`; Socket Mode ligado). Depois:
+
+```
+SLACK_USER_TOKEN=xoxp-...   # Install App → User OAuth Token
+SLACK_APP_TOKEN=xapp-...    # Basic Information → App-Level Tokens (connections:write)
+```
+
 ### Demo
 
 Sem nenhuma rede configurada, um conector **Demo** gera mensagens falsas a cada 7s. Force com `ALLINONE_DEMO=1` (ou desligue com `0`). Os dados ficam em `~/.allinone/allinone.db` (mude com `ALLINONE_DATA`).
@@ -41,7 +50,7 @@ npm run typecheck
 
 1. ✅ Esqueleto: core, store, API, WebSocket, colunas, conector demo
 2. ✅ Telegram (GramJS): login, chats, histórico, tempo real, responder, marcar como lido
-3. Slack (user token)
+3. ✅ Slack (user token + Socket Mode): canais, DMs, tempo real, edições, exclusões, arquivos, responder
 4. Colunas com drag & drop, notificações
 5. Desktop (Electron) + Keychain
 6. WhatsApp (Baileys, opcional, com risco de banimento)

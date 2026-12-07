@@ -108,9 +108,10 @@ export class Hub {
 
   async downloadMedia(messageId: string) {
     const item = this.store.feedItem(messageId);
-    const connector = item && this.connectors.get(item.accountId);
+    if (!item) return undefined;
+    const connector = this.connectors.get(item.accountId);
     if (!connector?.downloadMedia) return undefined;
-    return connector.downloadMedia(messageId);
+    return connector.downloadMedia(messageId, item.attachments[0]);
   }
 
   async send(chatId: string, text: string) {

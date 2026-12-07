@@ -1,0 +1,170 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { Message } from '../model.js';
+import { SlackConnector } from './slack.js';
+import { conversationTitle, mapFiles, mapSlackMessage, mentionedUsers, mrkdwnToText } from './slack-map.js';
+
+const names: Record<string, string> = { U1: 'Ana', U2: 'Bia', ME: 'Pedro' };
+const nameOf = (id: string) => names[id];
+
+describe('slack mapping', () => {
+  it('titles channels, private channels, DMs and group DMs', () => {
+    expect(conversationTitle({ id: 'C1', name: 'geral' }, nameOf)).toBe('#geral');
+    expect(conversationTitle({ id: 'G1', name: 'segredo', is_private: true }, nameOf)).toBe('🔒segredo');
+    expect(conversationTitle({ id: 'D1', is_im: true, user: 'U1' }, nameOf)).toBe('Ana');
+    expect(conversationTitle({ id: 'G2', is_mpim: true, name: 'mpdm-ana--bia--pedro-1' }, nameOf)).toBe('ana, bia, pedro');
+  });
+
+  it('turns mrkdwn tokens into readable text', () => {
+    expect(mrkdwnToText('oi <@U1>, veja <#C9|deploys> &amp; <https://x.dev|o PR> <!here>', nameOf)).toBe(
+      'oi @Ana, veja #deploys & o PR (https://x.dev) @here',
+    );
+    expect(mrkdwnToText('<https://x.dev> &lt;3', nameOf)).toBe('https://x.dev <3');
+    expect(mentionedUsers('<@U1> e <@W2|bia>')).toEqual(['U1', 'W2']);
+  });
+
+  it('maps messages: author, outgoing, edits, files', () => {
+    const m = mapSlackMessage('slack:main', 'C1', { user: 'U1', text: 'oi', ts: '1700000000.000100', edited: { ts: '1700000005.000000' } }, 'ME', nameOf);
+    expect(m).toMatchObject({
+      id: 'slack:main/C1/1700000000.000100',
+      chatId: 'slack:main/C1',
+      author: 'Ana',
+      outgoing: false,
+      ts: 1700000000000,
+      editedAt: 1700000005000,
+    });
+    expect(mapSlackMessage('slack:main', 'C1', { user: 'ME', ts: '1.0' }, 'ME', nameOf)).toMatchObject({ author: 'Você', outgoing: true });
+    expect(mapSlackMessage('slack:main', 'C1', { bot_profile: { name: 'CI' }, ts: '1.0' }, 'ME', nameOf).author).toBe('CI');
+  });
+
+  it('maps files and skips the ones Slack hides', () => {
+    expect(
+      mapFiles([
+        { name: 'a.png', mimetype: 'image/png', size: 10, url_private_download: 'https://files.slack.com/a' },
+        { name: 'b.svg', mimetype: 'image/svg+xml', url_private: 'https://files.slack.com/b' },
+        { name: 'old', mode: 'hidden_by_limit' },
+      ]),
+    ).toEqual([
+      { kind: 'image', name: 'a.png', mime: 'image/png', size: 10, ref: 'https://files.slack.com/a' },
+      { kind: 'file', name: 'b.svg', mime: 'image/svg+xml', ref: 'https://files.slack.com/b' },
+    ]);
+  });
+});
+
+/** A Slack with one channel the fake Web API answers for. */
+function fakeSlack() {
+  const web = {
+    auth: { test: vi.fn(async () => ({ ok: true, user_id: 'ME', team: 'Acme' })) },
+    users: {
+      info: vi.fn(async ({ user }: { user: string }) => ({ user: { profile: { display_name: names[user] ?? '' }, name: user } })),
+      conversations: vi.fn(async () => ({ channels: [{ id: 'C1', name: 'geral' }, { id: 'D1', is_im: true, user: 'U1' }] })),
+    },
+    conversations: {
+      history: vi.fn(async () => ({
+        messages: [
+          { user: 'U1', text: 'nova', ts: '300.0' },
+          { user: 'U2', text: 'lida', ts: '200.0' },
+          { user: 'ME', text: 'minha', ts: '250.0' },
+        ],
+      })),
+      info: vi.fn(async ({ channel }: { channel: string }) => ({
+        channel: channel === 'C2' ? { id: 'C2', name: 'novo' } : { id: channel, last_read: '210.0' },
+      })),
+      mark: vi.fn(async () => {
+        throw Object.assign(new Error('missing_scope'), { data: { error: 'missing_scope' } });
+      }),
+    },
+    chat: { postMessage: vi.fn(async ({ text }: { text: string }) => ({ ts: '400.0', message: { user: 'ME', text, ts: '400.0' } })) },
+  };
+  const socket = { on: vi.fn(), start: vi.fn(async () => {}), disconnect: vi.fn(async () => {}) };
+  const c = new SlackConnector({ userToken: 'xoxp-test', appToken: 'xapp-test', web: web as never, socket: socket as never });
+  const seen = { messages: [] as Message[], updated: [] as Message[], deleted: [] as string[][] };
+  c.on('message', (m) => seen.messages.push(m));
+  c.on('messageUpdated', (m) => seen.updated.push(m));
+  c.on('messagesDeleted', (ids) => seen.deleted.push(ids));
+  return { c, web, socket, seen };
+}
+
+describe('SlackConnector', () => {
+  it('connects, lists DMs first and counts unread after last_read', async () => {
+    const { c, web } = fakeSlack();
+    await c.connect();
+    expect(c.account).toMatchObject({ status: 'connected', label: 'Slack (Acme)' });
+
+    const chats = await c.listChats();
+    expect(chats.map((x) => x.title)).toEqual(['Ana', '#geral']);
+
+    let chat: { unread: number; lastMessageAt: number } | undefined;
+    c.on('chat', (x) => (chat = x));
+    await c.getMessages('slack:main/C1');
+    // Only "nova" is after last_read (210) and not mine.
+    expect(chat).toMatchObject({ unread: 1, lastMessageAt: 300_000 });
+
+    // Slack's own counter wins when present (it covers older pages too).
+    web.conversations.info.mockResolvedValueOnce({ channel: { id: 'C1', last_read: '210.0', unread_count_display: 42 } } as never);
+    await c.getMessages('slack:main/C1');
+    expect(chat).toMatchObject({ unread: 42 });
+  });
+
+  it('turns socket events into new, edited and deleted messages', async () => {
+    const { c, seen } = fakeSlack();
+    await c.connect();
+    await c.listChats();
+
+    await c.onEvent({ type: 'message', channel: 'C1', user: 'U1', text: 'oi <@U2>', ts: '500.0' });
+    expect(seen.messages[0]).toMatchObject({ id: 'slack:main/C1/500.0', author: 'Ana', text: 'oi @Bia' });
+
+    await c.onEvent({ type: 'message', subtype: 'message_changed', channel: 'C1', hidden: true, message: { user: 'U1', text: 'oi!', ts: '500.0', edited: { ts: '501.0' } } });
+    expect(seen.updated[0]).toMatchObject({ id: 'slack:main/C1/500.0', text: 'oi!', editedAt: 501_000 });
+
+    await c.onEvent({ type: 'message', subtype: 'message_deleted', channel: 'C1', hidden: true, deleted_ts: '500.0' });
+    expect(seen.deleted).toEqual([['slack:main/C1/500.0']]);
+
+    await c.onEvent({ type: 'message', subtype: 'message_replied', channel: 'C1', hidden: true, ts: '600.0' });
+    expect(seen.messages).toHaveLength(1);
+  });
+
+  it('learns a conversation it has never seen', async () => {
+    const { c, seen } = fakeSlack();
+    await c.connect();
+    const titles: string[] = [];
+    c.on('chat', (x) => titles.push(x.title));
+    await c.onEvent({ type: 'message', channel: 'C2', user: 'U2', text: 'oi', ts: '700.0' });
+    expect(titles).toContain('#novo');
+    expect(seen.messages[0].chatId).toBe('slack:main/C2');
+  });
+
+  it('sends as the user and keeps read state local without write scopes', async () => {
+    const { c, web } = fakeSlack();
+    await c.connect();
+    await c.listChats();
+    const sent = await c.sendMessage('slack:main/C1', 'olá');
+    expect(sent).toMatchObject({ id: 'slack:main/C1/400.0', author: 'Você', outgoing: true, text: 'olá' });
+
+    await c.markRead('slack:main/C1');
+    await c.markRead('slack:main/C1');
+    expect(web.conversations.mark).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports a bad token as an account error', async () => {
+    const { c, web } = fakeSlack();
+    web.auth.test.mockRejectedValueOnce(Object.assign(new Error('x'), { data: { error: 'invalid_auth' } }));
+    await c.connect();
+    expect(c.account).toMatchObject({ status: 'error', error: 'invalid_auth' });
+  });
+
+  it('only sends the token to Slack hosts when downloading files', async () => {
+    const { c } = fakeSlack();
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('png', { headers: { 'content-type': 'image/png' } }));
+    expect(await c.downloadMedia('x', { kind: 'image', ref: 'https://evil.example/a.png' })).toBeUndefined();
+    expect(await c.downloadMedia('x', { kind: 'image', ref: 'https://files.slack.com.evil.example/a' })).toBeUndefined();
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    const file = await c.downloadMedia('x', { kind: 'image', mime: 'image/png', name: 'a.png', ref: 'https://files.slack.com/a.png' });
+    expect(file).toMatchObject({ mime: 'image/png', name: 'a.png' });
+    expect(fetchSpy.mock.calls[0][1]).toMatchObject({ headers: { authorization: 'Bearer xoxp-test' } });
+
+    fetchSpy.mockResolvedValue(new Response('<html>login</html>', { headers: { 'content-type': 'text/html' } }));
+    expect(await c.downloadMedia('x', { kind: 'image', ref: 'https://files.slack.com/b' })).toBeUndefined();
+    fetchSpy.mockRestore();
+  });
+});
