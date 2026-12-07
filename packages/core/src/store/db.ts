@@ -1,0 +1,188 @@
+import { DatabaseSync } from 'node:sqlite';
+import type { Chat, Column, ColumnFilter, FeedItem, Message } from '../model.js';
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS chats (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  network TEXT NOT NULL,
+  title TEXT NOT NULL,
+  type TEXT NOT NULL,
+  unread INTEGER NOT NULL DEFAULT 0,
+  last_message_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS messages (
+  id TEXT PRIMARY KEY,
+  chat_id TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  network TEXT NOT NULL,
+  author TEXT NOT NULL,
+  text TEXT NOT NULL,
+  attachments TEXT NOT NULL DEFAULT '[]',
+  ts INTEGER NOT NULL,
+  outgoing INTEGER NOT NULL DEFAULT 0,
+  edited_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS messages_ts ON messages(ts DESC);
+CREATE INDEX IF NOT EXISTS messages_chat_ts ON messages(chat_id, ts DESC);
+CREATE TABLE IF NOT EXISTS columns (
+  id TEXT PRIMARY KEY,
+  position INTEGER NOT NULL,
+  data TEXT NOT NULL
+);
+`;
+
+export const DEFAULT_COLUMNS: Column[] = [
+  { id: 'recent', kind: 'feed', title: 'Recentes', filter: {} },
+  { id: 'unread', kind: 'unread', title: 'Não lidas', filter: {} },
+  { id: 'dms', kind: 'feed', title: 'Mensagens diretas', filter: { chatType: 'dm' } },
+];
+
+type Row = Record<string, unknown>;
+
+const toChat = (r: Row): Chat => ({
+  id: r.id as string,
+  accountId: r.account_id as string,
+  network: r.network as Chat['network'],
+  title: r.title as string,
+  type: r.type as Chat['type'],
+  unread: Number(r.unread),
+  lastMessageAt: Number(r.last_message_at),
+});
+
+const toFeedItem = (r: Row): FeedItem => ({
+  id: r.id as string,
+  chatId: r.chat_id as string,
+  accountId: r.account_id as string,
+  network: r.network as Message['network'],
+  author: r.author as string,
+  text: r.text as string,
+  attachments: JSON.parse(r.attachments as string),
+  ts: Number(r.ts),
+  outgoing: Boolean(r.outgoing),
+  ...(r.edited_at ? { editedAt: Number(r.edited_at) } : {}),
+  chatTitle: (r.chat_title as string) ?? '',
+  chatType: (r.chat_type as FeedItem['chatType']) ?? 'dm',
+});
+
+export class Store {
+  private db: DatabaseSync;
+
+  constructor(path = ':memory:') {
+    this.db = new DatabaseSync(path);
+    this.db.exec('PRAGMA journal_mode = WAL;');
+    this.db.exec(SCHEMA);
+    this.migrate();
+  }
+
+  /** Adds columns introduced after a database was first created. */
+  private migrate() {
+    const cols = (this.db.prepare('PRAGMA table_info(messages)').all() as Row[]).map((r) => r.name);
+    if (!cols.includes('edited_at')) this.db.exec('ALTER TABLE messages ADD COLUMN edited_at INTEGER');
+  }
+
+  upsertChat(c: Chat) {
+    this.db
+      .prepare(
+        `INSERT INTO chats (id, account_id, network, title, type, unread, last_message_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET title = excluded.title, type = excluded.type,
+           unread = excluded.unread, last_message_at = MAX(last_message_at, excluded.last_message_at)`,
+      )
+      .run(c.id, c.accountId, c.network, c.title, c.type, c.unread, c.lastMessageAt);
+  }
+
+  insertMessage(m: Message) {
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO messages (id, chat_id, account_id, network, author, text, attachments, ts, outgoing)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(m.id, m.chatId, m.accountId, m.network, m.author, m.text, JSON.stringify(m.attachments), m.ts, m.outgoing ? 1 : 0);
+  }
+
+  /** Applies an edit to a stored message; returns false if it is not stored. */
+  updateMessage(m: Message): boolean {
+    const res = this.db
+      .prepare('UPDATE messages SET text = ?, attachments = ?, edited_at = ? WHERE id = ?')
+      .run(m.text, JSON.stringify(m.attachments), m.editedAt ?? Date.now(), m.id);
+    return Number(res.changes) > 0;
+  }
+
+  /** Deletes the given messages; returns the ids that actually existed. */
+  deleteMessages(ids: string[]): string[] {
+    const deleted: string[] = [];
+    const del = this.db.prepare('DELETE FROM messages WHERE id = ?');
+    this.db.exec('BEGIN');
+    try {
+      for (const id of ids) if (Number(del.run(id).changes) > 0) deleted.push(id);
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+    return deleted;
+  }
+
+  getChat(id: string): Chat | undefined {
+    const r = this.db.prepare('SELECT * FROM chats WHERE id = ?').get(id) as Row | undefined;
+    return r && toChat(r);
+  }
+
+  listChats(filter: ColumnFilter & { unreadOnly?: boolean } = {}): Chat[] {
+    const where: string[] = [];
+    const args: (string | number)[] = [];
+    if (filter.network) (where.push('network = ?'), args.push(filter.network));
+    if (filter.chatType) (where.push('type = ?'), args.push(filter.chatType));
+    if (filter.unreadOnly) where.push('unread > 0');
+    const sql = `SELECT * FROM chats ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY last_message_at DESC`;
+    return (this.db.prepare(sql).all(...args) as Row[]).map(toChat);
+  }
+
+  /** Newest-first messages joined with their chat, matching a column filter. */
+  feed(filter: ColumnFilter = {}, opts: { before?: number; limit?: number } = {}): FeedItem[] {
+    const where: string[] = [];
+    const args: (string | number)[] = [];
+    if (filter.network) (where.push('m.network = ?'), args.push(filter.network));
+    if (filter.chatType) (where.push('c.type = ?'), args.push(filter.chatType));
+    if (filter.chatId) (where.push('m.chat_id = ?'), args.push(filter.chatId));
+    if (opts.before !== undefined) (where.push('m.ts < ?'), args.push(opts.before));
+    const sql = `SELECT m.*, c.title AS chat_title, c.type AS chat_type
+      FROM messages m LEFT JOIN chats c ON c.id = m.chat_id
+      ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+      ORDER BY m.ts DESC LIMIT ?`;
+    return (this.db.prepare(sql).all(...args, opts.limit ?? 50) as Row[]).map(toFeedItem);
+  }
+
+  feedItem(messageId: string): FeedItem | undefined {
+    const r = this.db
+      .prepare(
+        `SELECT m.*, c.title AS chat_title, c.type AS chat_type
+         FROM messages m LEFT JOIN chats c ON c.id = m.chat_id WHERE m.id = ?`,
+      )
+      .get(messageId) as Row | undefined;
+    return r && toFeedItem(r);
+  }
+
+  getColumns(): Column[] {
+    const rows = this.db.prepare('SELECT data FROM columns ORDER BY position').all() as Row[];
+    return rows.length ? rows.map((r) => JSON.parse(r.data as string)) : DEFAULT_COLUMNS;
+  }
+
+  setColumns(columns: Column[]) {
+    this.db.exec('BEGIN');
+    try {
+      this.db.exec('DELETE FROM columns');
+      const ins = this.db.prepare('INSERT INTO columns (id, position, data) VALUES (?, ?, ?)');
+      columns.forEach((c, i) => ins.run(c.id, i, JSON.stringify(c)));
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+
+  close() {
+    this.db.close();
+  }
+}

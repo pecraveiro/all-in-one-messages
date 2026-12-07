@@ -1,0 +1,53 @@
+import { mkdirSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { DemoConnector } from './connectors/demo.js';
+import { TelegramConnector } from './connectors/telegram.js';
+import type { Connector } from './connectors/types.js';
+import { Hub } from './hub.js';
+import { createServer } from './server.js';
+import { Store } from './store/db.js';
+
+// Credentials live in the repo-root .env (git-ignored). Real env vars win.
+try {
+  process.loadEnvFile(new URL('../../../.env', import.meta.url));
+} catch {
+  // No .env: only the connectors configured through the environment start.
+}
+
+const dataDir = process.env.ALLINONE_DATA ?? join(homedir(), '.allinone');
+mkdirSync(dataDir, { recursive: true });
+
+const store = new Store(join(dataDir, 'allinone.db'));
+const hub = new Hub(store);
+const app = await createServer(hub, store, { mediaDir: join(dataDir, 'media') });
+
+const port = Number(process.env.PORT ?? 4317);
+await app.listen({ host: '127.0.0.1', port });
+
+const connectors: Connector[] = [];
+if (process.env.TELEGRAM_API_ID && process.env.TELEGRAM_API_HASH) {
+  connectors.push(
+    new TelegramConnector({
+      apiId: Number(process.env.TELEGRAM_API_ID),
+      apiHash: process.env.TELEGRAM_API_HASH,
+      sessionFile: join(dataDir, 'telegram.session'),
+    }),
+  );
+}
+// The demo network fills the UI when nothing real is configured; force it with ALLINONE_DEMO=1/0.
+const demo = process.env.ALLINONE_DEMO ?? (connectors.length ? '0' : '1');
+if (demo === '1') connectors.push(new DemoConnector('wow'));
+
+for (const c of connectors) {
+  hub.add(c).catch((e) => app.log.error(e, `failed to start ${c.account.id}`));
+}
+
+const shutdown = async () => {
+  await hub.shutdown();
+  await app.close();
+  store.close();
+  process.exit(0);
+};
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);

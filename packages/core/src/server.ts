@@ -1,0 +1,144 @@
+import { createHash } from 'node:crypto';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import Fastify from 'fastify';
+import websocket from '@fastify/websocket';
+import type { Column, ColumnFilter } from './model.js';
+import type { Hub } from './hub.js';
+import type { Store } from './store/db.js';
+
+const filterFromQuery = (q: Record<string, string | undefined>): ColumnFilter => ({
+  network: q.network as ColumnFilter['network'],
+  chatType: q.chatType as ColumnFilter['chatType'],
+  chatId: q.chatId,
+});
+
+const SAFE_INLINE = /^(image\/(jpeg|png|gif|webp)|audio\/(ogg|mpeg|mp4|webm|aac)|video\/(mp4|webm))$/;
+
+/** Files above this size are not proxied (they would be buffered in memory). */
+const MAX_MEDIA_BYTES = 200 * 1024 * 1024;
+
+export interface ServerOptions {
+  /** Where downloaded media is cached. Omit to disable the cache. */
+  mediaDir?: string;
+}
+
+export async function createServer(hub: Hub, store: Store, opts: ServerOptions = {}) {
+  const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? 'info' } });
+  await app.register(websocket);
+
+  // Only accept requests from this machine's UI. The server also binds to
+  // 127.0.0.1, but this blocks other websites open in the browser from
+  // calling it (they would send a foreign Origin header).
+  const allowedOrigins = new Set(
+    (process.env.ALLINONE_ORIGINS ?? 'http://localhost:5173,http://127.0.0.1:5173').split(','),
+  );
+  app.addHook('onRequest', async (req, reply) => {
+    const origin = req.headers.origin;
+    if (origin && !allowedOrigins.has(origin)) return reply.code(403).send({ error: 'forbidden origin' });
+    // <img>/<audio> requests carry no Origin; browsers mark cross-site ones
+    // with Sec-Fetch-Site, which keeps other pages from embedding your media.
+    const site = req.headers['sec-fetch-site'];
+    if (site && site !== 'same-origin' && site !== 'none') return reply.code(403).send({ error: 'cross-site request' });
+  });
+
+  app.get('/api/accounts', async () => hub.accounts());
+
+  app.post<{ Params: { id: string }; Body: { value?: string } }>('/api/accounts/:id/login', async (req, reply) => {
+    const value = req.body?.value?.trim();
+    if (!value) return reply.code(400).send({ error: 'value is required' });
+    hub.submitLogin(req.params.id, value);
+    return { ok: true };
+  });
+
+  app.post<{ Params: { id: string } }>('/api/accounts/:id/login/restart', async (req, reply) => {
+    try {
+      hub.restartLogin(req.params.id);
+      return { ok: true };
+    } catch (e) {
+      return reply.code(409).send({ error: (e as Error).message });
+    }
+  });
+
+  app.get<{ Querystring: Record<string, string | undefined> }>('/api/chats', async (req) =>
+    store.listChats({ ...filterFromQuery(req.query), unreadOnly: req.query.unread === '1' }),
+  );
+
+  app.get<{ Querystring: Record<string, string | undefined> }>('/api/feed', async (req) =>
+    store.feed(filterFromQuery(req.query), {
+      before: req.query.before ? Number(req.query.before) : undefined,
+      limit: req.query.limit ? Math.min(Number(req.query.limit), 200) : 50,
+    }),
+  );
+
+  app.get<{ Params: { id: string }; Querystring: { before?: string } }>('/api/chats/:id/messages', async (req) =>
+    hub.loadOlder(req.params.id, req.query.before ? Number(req.query.before) : Date.now() + 1),
+  );
+
+  app.post<{ Params: { id: string }; Body: { text?: string } }>('/api/chats/:id/messages', async (req, reply) => {
+    const text = req.body?.text?.trim();
+    if (!text) return reply.code(400).send({ error: 'text is required' });
+    return hub.send(req.params.id, text);
+  });
+
+  app.post<{ Params: { id: string } }>('/api/chats/:id/read', async (req) => {
+    await hub.markRead(req.params.id);
+    return { ok: true };
+  });
+
+  app.get<{ Params: { id: string }; Querystring: { download?: string } }>('/api/media/:id', async (req, reply) => {
+    const item = store.feedItem(req.params.id);
+    const att = item?.attachments[0];
+    if (!item || !att) return reply.code(404).send({ error: 'no media' });
+    if (att.size && att.size > MAX_MEDIA_BYTES) return reply.code(413).send({ error: 'arquivo grande demais; abra no app original' });
+
+    const key = createHash('sha1').update(item.id).digest('hex');
+    const cached = opts.mediaDir ? join(opts.mediaDir, key) : undefined;
+    let file: { data: Buffer; mime: string; name?: string } | undefined;
+    if (cached) {
+      try {
+        const meta = JSON.parse(await readFile(cached + '.json', 'utf8'));
+        file = { ...meta, data: await readFile(cached) };
+      } catch {
+        // Not cached yet.
+      }
+    }
+    if (!file) {
+      file = await hub.downloadMedia(item.id);
+      if (!file) return reply.code(404).send({ error: 'media unavailable' });
+      if (cached) {
+        await mkdir(opts.mediaDir!, { recursive: true });
+        await writeFile(cached, file.data, { mode: 0o600 });
+        await writeFile(cached + '.json', JSON.stringify({ mime: file.mime, name: file.name }), { mode: 0o600 });
+      }
+    }
+
+    // Files come from other people: only plain image/audio/video types may
+    // render inline (no SVG/HTML, which could run script on this origin).
+    const safe = SAFE_INLINE.test(file.mime);
+    const disposition = req.query.download || !safe ? 'attachment' : 'inline';
+    const name = file.name ?? att.name;
+    return reply
+      .header('content-type', safe ? file.mime : 'application/octet-stream')
+      .header('content-security-policy', "default-src 'none'; sandbox")
+      .header('cache-control', 'private, max-age=31536000, immutable')
+      .header('x-content-type-options', 'nosniff')
+      .header('content-disposition', name ? `${disposition}; filename*=UTF-8''${encodeURIComponent(name)}` : disposition)
+      .send(file.data);
+  });
+
+  app.get('/api/columns', async () => store.getColumns());
+
+  app.put<{ Body: Column[] }>('/api/columns', async (req, reply) => {
+    if (!Array.isArray(req.body)) return reply.code(400).send({ error: 'expected an array of columns' });
+    store.setColumns(req.body);
+    return store.getColumns();
+  });
+
+  app.get('/ws', { websocket: true }, (socket) => {
+    const unsubscribe = hub.subscribe((event) => socket.send(JSON.stringify(event)));
+    socket.on('close', unsubscribe);
+  });
+
+  return app;
+}

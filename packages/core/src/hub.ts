@@ -1,0 +1,135 @@
+import type { Account, Chat, ServerEvent } from './model.js';
+import type { Connector } from './connectors/types.js';
+import type { Store } from './store/db.js';
+
+/**
+ * Owns the connectors, mirrors everything they produce into the store and
+ * fans out live events to subscribers (the WebSocket clients).
+ */
+export class Hub {
+  private connectors = new Map<string, Connector>();
+  private listeners = new Set<(e: ServerEvent) => void>();
+
+  constructor(private store: Store) {}
+
+  subscribe(fn: (e: ServerEvent) => void) {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  private emit(e: ServerEvent) {
+    for (const fn of this.listeners) fn(e);
+  }
+
+  private syncs = new Map<string, Promise<void>>();
+
+  async add(connector: Connector) {
+    const accountId = connector.account.id;
+    this.connectors.set(accountId, connector);
+
+    connector.on('status', (account) => {
+      this.emit({ type: 'account', account });
+      // Sync whenever the account becomes ready: right away for a saved
+      // session, or later once an interactive login finishes.
+      if (account.status === 'connected') this.syncs.set(accountId, this.sync(connector));
+    });
+    connector.on('chat', (chat) => this.saveChat(chat));
+    connector.on('messageUpdated', (msg) => {
+      if (!this.store.updateMessage(msg)) return;
+      const item = this.store.feedItem(msg.id);
+      if (item) this.emit({ type: 'message-updated', item });
+    });
+    connector.on('messagesDeleted', (ids) => {
+      const deleted = this.store.deleteMessages(ids);
+      if (deleted.length) this.emit({ type: 'messages-deleted', ids: deleted });
+    });
+    connector.on('message', (msg) => {
+      this.store.insertMessage(msg);
+      const item = this.store.feedItem(msg.id);
+      if (item) this.emit({ type: 'message', item });
+    });
+
+    await connector.connect();
+    await this.syncs.get(accountId);
+  }
+
+  /** Initial sync: chats plus their latest messages. */
+  private async sync(connector: Connector) {
+    try {
+      const chats = await connector.listChats();
+      for (const chat of chats) this.saveChat(chat);
+      // Most recent chats first so the columns fill up quickly.
+      for (const chat of chats.sort((a, b) => b.lastMessageAt - a.lastMessageAt).slice(0, 60)) {
+        for (const msg of await connector.getMessages(chat.id, { limit: 20 })) this.store.insertMessage(msg);
+        this.emit({ type: 'chat', chat: this.store.getChat(chat.id) ?? chat });
+      }
+      this.emit({ type: 'synced', accountId: connector.account.id });
+    } catch (e) {
+      console.error(`sync failed for ${connector.account.id}`, e);
+    }
+  }
+
+  submitLogin(accountId: string, value: string) {
+    const connector = this.connectors.get(accountId);
+    if (!connector?.submitLogin) throw new Error(`Account ${accountId} does not take a login`);
+    connector.submitLogin(value);
+  }
+
+  restartLogin(accountId: string) {
+    const connector = this.connectors.get(accountId);
+    if (!connector?.restartLogin) throw new Error(`Account ${accountId} does not take a login`);
+    connector.restartLogin();
+  }
+
+  private saveChat(chat: Chat) {
+    this.store.upsertChat(chat);
+    this.emit({ type: 'chat', chat: this.store.getChat(chat.id) ?? chat });
+  }
+
+  accounts(): Account[] {
+    return [...this.connectors.values()].map((c) => ({ ...c.account }));
+  }
+
+  private connectorFor(chatId: string): Connector {
+    const chat = this.store.getChat(chatId);
+    const connector = chat && this.connectors.get(chat.accountId);
+    if (!connector) throw new Error(`No connector for chat ${chatId}`);
+    return connector;
+  }
+
+  /** Loads older history from the network into the store when the local copy runs out. */
+  async loadOlder(chatId: string, before: number, limit = 50) {
+    const local = this.store.feed({ chatId }, { before, limit });
+    if (local.length >= limit) return local;
+    const remote = await this.connectorFor(chatId).getMessages(chatId, { before, limit });
+    for (const m of remote) this.store.insertMessage(m);
+    return this.store.feed({ chatId }, { before, limit });
+  }
+
+  async downloadMedia(messageId: string) {
+    const item = this.store.feedItem(messageId);
+    const connector = item && this.connectors.get(item.accountId);
+    if (!connector?.downloadMedia) return undefined;
+    return connector.downloadMedia(messageId);
+  }
+
+  async send(chatId: string, text: string) {
+    // Some connectors also echo the sent message as a 'message' event; storage
+    // is idempotent and the UI dedupes by id, so storing it here too is safe.
+    const msg = await this.connectorFor(chatId).sendMessage(chatId, text);
+    this.store.insertMessage(msg);
+    const item = this.store.feedItem(msg.id);
+    if (item) this.emit({ type: 'message', item });
+    return item ?? msg;
+  }
+
+  async markRead(chatId: string) {
+    await this.connectorFor(chatId).markRead(chatId);
+    const chat = this.store.getChat(chatId);
+    if (chat && chat.unread) this.saveChat({ ...chat, unread: 0 });
+  }
+
+  async shutdown() {
+    await Promise.all([...this.connectors.values()].map((c) => c.disconnect()));
+  }
+}

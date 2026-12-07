@@ -1,0 +1,181 @@
+import { EventEmitter } from 'node:events';
+import { mkdtempSync, readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { Connector, ConnectorEvents, MediaFile } from './connectors/types.js';
+import { Hub } from './hub.js';
+import type { Account, Chat, Message, ServerEvent } from './model.js';
+import { createServer } from './server.js';
+import { Store } from './store/db.js';
+
+/** Minimal connector the tests drive by hand. */
+class FakeConnector implements Connector {
+  readonly account: Account = { id: 'fake:1', network: 'telegram', label: 'Fake', status: 'disconnected' };
+  emitter = new EventEmitter();
+  downloads = 0;
+  media: MediaFile = { data: Buffer.from('img'), mime: 'image/png', name: 'a.png' };
+  chat: Chat = { id: 'fake:1/c', accountId: 'fake:1', network: 'telegram', title: 'C', type: 'dm', unread: 2, lastMessageAt: 1 };
+  msgs: Message[] = [msg('1', 'oi'), msg('2', 'foto', [{ kind: 'image', mime: 'image/png' }])];
+
+  on<E extends keyof ConnectorEvents>(e: E, l: ConnectorEvents[E]) {
+    this.emitter.on(e, l);
+  }
+  async connect() {
+    this.account.status = 'connected';
+    this.emitter.emit('status', { ...this.account });
+  }
+  async disconnect() {}
+  async listChats() {
+    return [this.chat];
+  }
+  async getMessages() {
+    return this.msgs;
+  }
+  async sendMessage(): Promise<Message> {
+    throw new Error('unused');
+  }
+  async markRead() {}
+  async downloadMedia() {
+    this.downloads++;
+    return this.media;
+  }
+}
+
+const msg = (id: string, text: string, attachments: Message['attachments'] = []): Message => ({
+  id: `fake:1/c/${id}`,
+  chatId: 'fake:1/c',
+  accountId: 'fake:1',
+  network: 'telegram',
+  author: 'Ana',
+  text,
+  attachments,
+  ts: Number(id),
+  outgoing: false,
+});
+
+describe('live sync: reads, edits, deletes', () => {
+  let store: Store;
+  let hub: Hub;
+  let fake: FakeConnector;
+  let events: ServerEvent[];
+
+  const setup = async () => {
+    store = new Store();
+    hub = new Hub(store);
+    fake = new FakeConnector();
+    await hub.add(fake);
+    events = [];
+    hub.subscribe((e) => events.push(e));
+  };
+  afterEach(() => store.close());
+
+  it('applies an edit, keeping author and timestamp', async () => {
+    await setup();
+    fake.emitter.emit('messageUpdated', { ...msg('1', 'oi, editado'), author: 'ignored', ts: 999, editedAt: 5000 });
+    const item = store.feedItem('fake:1/c/1')!;
+    expect(item).toMatchObject({ text: 'oi, editado', author: 'Ana', ts: 1, editedAt: 5000 });
+    expect(events).toContainEqual({ type: 'message-updated', item });
+  });
+
+  it('ignores edits of messages that were never stored', async () => {
+    await setup();
+    fake.emitter.emit('messageUpdated', msg('77', 'x'));
+    expect(events).toEqual([]);
+  });
+
+  it('deletes only stored messages and broadcasts those', async () => {
+    await setup();
+    fake.emitter.emit('messagesDeleted', ['fake:1/c/1', 'fake:1/other/1', 'fake:1/c/404']);
+    expect(store.feedItem('fake:1/c/1')).toBeUndefined();
+    expect(store.feedItem('fake:1/c/2')).toBeDefined();
+    expect(events).toEqual([{ type: 'messages-deleted', ids: ['fake:1/c/1'] }]);
+  });
+
+  it('updates unread counts read on another device', async () => {
+    await setup();
+    fake.emitter.emit('chat', { ...fake.chat, unread: 0 });
+    expect(store.getChat('fake:1/c')!.unread).toBe(0);
+    expect(events.some((e) => e.type === 'chat' && e.chat.unread === 0)).toBe(true);
+  });
+});
+
+describe('store migration', () => {
+  it('adds edited_at to a database created before it existed', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'allinone-db-')), 'old.db');
+    const old = new DatabaseSync(file);
+    old.exec(`CREATE TABLE messages (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, account_id TEXT NOT NULL,
+      network TEXT NOT NULL, author TEXT NOT NULL, text TEXT NOT NULL, attachments TEXT NOT NULL DEFAULT '[]',
+      ts INTEGER NOT NULL, outgoing INTEGER NOT NULL DEFAULT 0)`);
+    old.close();
+
+    const store = new Store(file);
+    store.insertMessage(msg('1', 'a'));
+    expect(store.updateMessage({ ...msg('1', 'b'), editedAt: 7 })).toBe(true);
+    expect(store.feedItem('fake:1/c/1')).toMatchObject({ text: 'b', editedAt: 7 });
+    store.close();
+  });
+});
+
+describe('GET /api/media/:id', () => {
+  const setup = async () => {
+    const store = new Store();
+    const hub = new Hub(store);
+    const fake = new FakeConnector();
+    await hub.add(fake);
+    const mediaDir = mkdtempSync(join(tmpdir(), 'allinone-media-'));
+    const app = await createServer(hub, store, { mediaDir });
+    const get = (id: string, headers: Record<string, string> = {}, qs = '') =>
+      app.inject({ method: 'GET', url: `/api/media/${encodeURIComponent(id)}${qs}`, headers });
+    return { store, fake, app, get, mediaDir };
+  };
+
+  it('serves a safe image inline and caches it on disk', async () => {
+    const { fake, get, mediaDir, app } = await setup();
+    const res = await get('fake:1/c/2');
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-type']).toBe('image/png');
+    expect(res.headers['content-disposition']).toMatch(/^inline/);
+    expect(res.body).toBe('img');
+
+    await get('fake:1/c/2');
+    expect(fake.downloads).toBe(1);
+    expect(readdirSync(mediaDir)).toHaveLength(2);
+    await app.close();
+  });
+
+  it('never renders HTML or SVG inline', async () => {
+    for (const mime of ['text/html', 'image/svg+xml']) {
+      const { fake, get, app } = await setup();
+      fake.media = { data: Buffer.from('<script>alert(1)</script>'), mime, name: 'x' };
+      const res = await get('fake:1/c/2');
+      expect(res.headers['content-type']).toBe('application/octet-stream');
+      expect(res.headers['content-disposition']).toMatch(/^attachment/);
+      expect(res.headers['content-security-policy']).toContain('sandbox');
+      await app.close();
+    }
+  });
+
+  it('forces a download with ?download=1', async () => {
+    const { get, app } = await setup();
+    const res = await get('fake:1/c/2', {}, '?download=1');
+    expect(res.headers['content-disposition']).toBe(`attachment; filename*=UTF-8''a.png`);
+    await app.close();
+  });
+
+  it('refuses cross-site requests and messages without media', async () => {
+    const { get, app } = await setup();
+    expect((await get('fake:1/c/2', { 'sec-fetch-site': 'cross-site' })).statusCode).toBe(403);
+    expect((await get('fake:1/c/2', { 'sec-fetch-site': 'same-origin' })).statusCode).toBe(200);
+    expect((await get('fake:1/c/1')).statusCode).toBe(404);
+    await app.close();
+  });
+
+  it('refuses files too large to proxy', async () => {
+    const { store, get, app } = await setup();
+    store.insertMessage(msg('3', '', [{ kind: 'video', mime: 'video/mp4', size: 500 * 1024 * 1024 }]));
+    expect((await get('fake:1/c/3')).statusCode).toBe(413);
+    await app.close();
+  });
+});

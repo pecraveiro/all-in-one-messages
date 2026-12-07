@@ -1,0 +1,15 @@
+{
+  "name": "allinone",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": ["packages/*"],
+  "scripts": {
+    "dev": "concurrently -n core,ui -c blue,magenta \"npm run dev -w @allinone/core\" \"npm run dev -w @allinone/ui\"",
+    "build": "npm run build -w @allinone/core && npm run build -w @allinone/ui",
+    "test": "npm test -w @allinone/core",
+    "typecheck": "npm run typecheck -w @allinone/core && npm run typecheck -w @allinone/ui"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0"
+  }
+}

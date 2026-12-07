@@ -1,0 +1,100 @@
+// Unified data model shared by the core and the UI.
+// Every connector maps its network's objects into these shapes; the UI never
+// knows which network a message came from beyond the `network` tag.
+
+export type Network = 'telegram' | 'slack' | 'whatsapp' | 'demo';
+
+export type ChatType = 'dm' | 'group' | 'channel';
+
+export interface Account {
+  /** Global id, e.g. "telegram:123456". */
+  id: string;
+  network: Network;
+  /** Human label: phone, workspace name, etc. */
+  label: string;
+  status: 'connecting' | 'login' | 'connected' | 'disconnected' | 'error';
+  error?: string;
+  /** Present while status is 'login': what the connector is waiting for. */
+  login?: LoginPrompt;
+}
+
+export interface LoginPrompt {
+  step: 'phone' | 'code' | 'password';
+  /** e.g. the 2FA password hint. */
+  hint?: string;
+  /** Error from the previous attempt (wrong code, etc.). */
+  error?: string;
+  /** Phone number the code was sent to (code step), so the user can spot a typo. */
+  phone?: string;
+}
+
+export interface Chat {
+  /** Global id: `${accountId}/${nativeId}`. */
+  id: string;
+  accountId: string;
+  network: Network;
+  title: string;
+  type: ChatType;
+  unread: number;
+  /** Epoch millis of the latest message, 0 if none. */
+  lastMessageAt: number;
+}
+
+export interface Attachment {
+  kind: 'image' | 'video' | 'audio' | 'file' | 'sticker' | 'other';
+  name?: string;
+  mime?: string;
+  /** Bytes. */
+  size?: number;
+}
+
+export interface Message {
+  /** Global id: `${chatId}/${nativeId}`. */
+  id: string;
+  chatId: string;
+  accountId: string;
+  network: Network;
+  author: string;
+  text: string;
+  attachments: Attachment[];
+  /** Epoch millis. */
+  ts: number;
+  /** Sent by the account owner. */
+  outgoing: boolean;
+  /** Epoch millis of the last edit, if edited. */
+  editedAt?: number;
+}
+
+/** A message joined with the chat it belongs to, as shown in columns. */
+export interface FeedItem extends Message {
+  chatTitle: string;
+  chatType: ChatType;
+}
+
+export type ColumnKind = 'feed' | 'unread' | 'chat';
+
+export interface ColumnFilter {
+  network?: Network;
+  chatType?: ChatType;
+  chatId?: string;
+}
+
+export interface Column {
+  id: string;
+  kind: ColumnKind;
+  title: string;
+  filter: ColumnFilter;
+}
+
+/** Events pushed from the core to the UI over the WebSocket. */
+export type ServerEvent =
+  | { type: 'message'; item: FeedItem }
+  | { type: 'chat'; chat: Chat }
+  | { type: 'message-updated'; item: FeedItem }
+  | { type: 'messages-deleted'; ids: string[] }
+  | { type: 'account'; account: Account }
+  /** An account finished loading its chats and history: columns should refetch. */
+  | { type: 'synced'; accountId: string };
+
+export const chatGlobalId = (accountId: string, nativeId: string) => `${accountId}/${nativeId}`;
+export const messageGlobalId = (chatId: string, nativeId: string) => `${chatId}/${nativeId}`;
