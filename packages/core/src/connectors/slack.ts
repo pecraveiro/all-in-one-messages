@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import { LogLevel, SocketModeClient } from '@slack/socket-mode';
 import { WebClient } from '@slack/web-api';
 import type { Account, Attachment, Chat, Message, Person } from '../model.js';
-import type { Connector, ConnectorEvents, MediaFile } from './types.js';
+import type { Connector, ConnectorEvents, MediaFile, OutgoingFile } from './types.js';
 import {
   encodeMentions,
   mapConversation,
@@ -211,6 +211,27 @@ export class SlackConnector implements Connector {
     const msg = mapSlackMessage(this.account.id, channel, { ...sent, user: sent.user ?? this.me }, this.me, this.nameOf);
     this.touch(chatId, msg.ts);
     return msg;
+  }
+
+  /**
+   * Uploads a file into the conversation (needs the files:write scope). The
+   * message is shared asynchronously by Slack and arrives as an event.
+   */
+  async sendFile(chatId: string, file: OutgoingFile, opts: { caption?: string; threadId?: string } = {}): Promise<undefined> {
+    const channel_id = this.nativeId(chatId);
+    const caption = opts.caption?.trim();
+    const thread_ts = opts.threadId?.slice(opts.threadId.lastIndexOf('/') + 1);
+    try {
+      const initial_comment = caption ? encodeMentions(caption, await this.listPeople().catch(() => [])) : undefined;
+      const base = { channel_id, file: file.data, filename: file.name, ...(initial_comment ? { initial_comment } : {}) };
+      await this.web.filesUploadV2(thread_ts ? { ...base, thread_ts } : base);
+    } catch (e) {
+      if ((e as { data?: { error?: string } }).data?.error === 'missing_scope') {
+        throw new Error('O token do Slack não tem a permissão files:write. Adicione-a em User Token Scopes, reinstale o app e atualize o SLACK_USER_TOKEN.');
+      }
+      throw e;
+    }
+    return undefined;
   }
 
   listPeople(): Promise<Person[]> {

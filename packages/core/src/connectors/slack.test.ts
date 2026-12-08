@@ -161,6 +161,7 @@ function fakeSlack() {
         throw Object.assign(new Error('missing_scope'), { data: { error: 'missing_scope' } });
       }),
     },
+    filesUploadV2: vi.fn(async () => ({ ok: true, files: [] })),
     chat: { postMessage: vi.fn(async ({ text }: { text: string }) => ({ ts: '400.0', message: { user: 'ME', text, ts: '400.0' } })) },
   };
   const socket = { on: vi.fn(), start: vi.fn(async () => {}), disconnect: vi.fn(async () => {}) };
@@ -258,6 +259,11 @@ describe('SlackConnector', () => {
 
     await c.sendMessage('slack:main/C1', 'ok', { threadId: 'slack:main/C1/300.0' });
     expect(web.chat.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ thread_ts: '300.0' }));
+
+    await c.sendFile('slack:main/C1', { data: Buffer.from('x'), name: 'a.txt', mime: 'text/plain' }, { caption: '@warehouse-agent olha', threadId: 'slack:main/C1/300.0' });
+    expect(web.filesUploadV2).toHaveBeenLastCalledWith(
+      expect.objectContaining({ channel_id: 'C1', filename: 'a.txt', initial_comment: '<@B1> olha', thread_ts: '300.0' }),
+    );
 
     // "Also send to channel" replies show in the channel too.
     await c.onEvent({ type: 'message', subtype: 'thread_broadcast', channel: 'C1', user: 'U2', text: 'x', ts: '320.0', thread_ts: '300.0' });

@@ -18,6 +18,9 @@ const SAFE_INLINE = /^(image\/(jpeg|png|gif|webp)|audio\/(ogg|mpeg|mp4|webm|aac)
 /** Files above this size are not proxied (they would be buffered in memory). */
 const MAX_MEDIA_BYTES = 200 * 1024 * 1024;
 
+/** Largest file the UI may upload (it is held in memory while it goes out). */
+const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
+
 /** Profile pictures (and the lack of one) are re-checked once a day. */
 const AVATAR_TTL = 24 * 60 * 60 * 1000;
 
@@ -88,6 +91,26 @@ export async function createServer(hub: Hub, store: Store, opts: ServerOptions =
       return reply.code(400).send({ error: 'threadId must be a message of this chat' });
     }
     return hub.send(req.params.id, text, threadId);
+  });
+
+  // Uploads arrive as the raw file body; name, type and caption go in the query.
+  app.addContentTypeParser('application/octet-stream', { parseAs: 'buffer', bodyLimit: MAX_UPLOAD_BYTES }, (_req, body, done) =>
+    done(null, body),
+  );
+
+  app.post<{
+    Params: { id: string };
+    Querystring: { name?: string; type?: string; caption?: string; threadId?: string };
+  }>('/api/chats/:id/files', async (req, reply) => {
+    const data = req.body as unknown;
+    if (!Buffer.isBuffer(data) || !data.length) return reply.code(400).send({ error: 'send the file as application/octet-stream' });
+    const name = (req.query.name ?? '').replace(/[\\/\u0000-\u001f]/g, '_').trim().slice(0, 200) || 'arquivo';
+    const mime = /^[\w.+-]+\/[\w.+-]+$/.test(req.query.type ?? '') ? req.query.type! : 'application/octet-stream';
+    const { threadId, caption } = req.query;
+    if (threadId !== undefined && !threadId.startsWith(req.params.id + '/')) {
+      return reply.code(400).send({ error: 'threadId must be a message of this chat' });
+    }
+    return hub.sendFile(req.params.id, { data, name, mime }, { caption, threadId });
   });
 
   app.get<{ Params: { id: string } }>('/api/messages/:id/thread', async (req) => hub.thread(req.params.id));

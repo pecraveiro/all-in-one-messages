@@ -1,5 +1,5 @@
 import type { Account, Chat, ServerEvent } from './model.js';
-import type { Connector } from './connectors/types.js';
+import type { Connector, OutgoingFile } from './connectors/types.js';
 import type { Store } from './store/db.js';
 
 /**
@@ -155,6 +155,18 @@ export class Hub {
     // Some connectors also echo the sent message as a 'message' event; storage
     // is idempotent and the UI dedupes by id, so storing it here too is safe.
     const msg = await this.connectorFor(chatId).sendMessage(chatId, text, threadId ? { threadId } : undefined);
+    const isNew = this.store.insertMessage(msg);
+    const item = this.store.feedItem(msg.id);
+    if (item) this.emit({ type: 'message', item });
+    if (isNew && msg.threadId) this.bumpThread(msg.threadId);
+    return item ?? msg;
+  }
+
+  async sendFile(chatId: string, file: OutgoingFile, opts: { caption?: string; threadId?: string } = {}) {
+    const connector = this.connectorFor(chatId);
+    if (!connector.sendFile) throw new Error('esta rede não aceita arquivos');
+    const msg = await connector.sendFile(chatId, file, opts);
+    if (!msg) return { ok: true };
     const isNew = this.store.insertMessage(msg);
     const item = this.store.feedItem(msg.id);
     if (item) this.emit({ type: 'message', item });

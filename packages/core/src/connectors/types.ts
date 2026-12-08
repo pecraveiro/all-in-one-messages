@@ -6,6 +6,12 @@ export interface MediaFile {
   name?: string;
 }
 
+export interface OutgoingFile {
+  data: Buffer;
+  name: string;
+  mime: string;
+}
+
 export interface ConnectorEvents {
   message: (message: Message) => void;
   /** An edit: text/attachments changed; author and ts are kept from the stored copy. */
@@ -35,6 +41,11 @@ export interface Connector {
   getMessages(chatId: string, opts?: { before?: number; limit?: number }): Promise<Message[]>;
   /** Sends text; with threadId (a message's global id) the reply goes into that thread. */
   sendMessage(chatId: string, text: string, opts?: { threadId?: string }): Promise<Message>;
+  /**
+   * Sends a file with an optional caption. Returns the sent message, or
+   * undefined when it only arrives later as a 'message' event.
+   */
+  sendFile?(chatId: string, file: OutgoingFile, opts?: { caption?: string; threadId?: string }): Promise<Message | undefined>;
   markRead(chatId: string): Promise<void>;
   /** Answers the current login prompt (phone, code or password). */
   submitLogin?(value: string): void;

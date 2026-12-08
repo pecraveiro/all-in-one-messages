@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { Connector, ConnectorEvents, MediaFile } from './connectors/types.js';
+import type { Connector, ConnectorEvents, MediaFile, OutgoingFile } from './connectors/types.js';
 import { Hub } from './hub.js';
 import type { Account, Chat, Message, ServerEvent } from './model.js';
 import { createServer } from './server.js';
@@ -37,6 +37,11 @@ class FakeConnector implements Connector {
     throw new Error('unused');
   }
   async markRead() {}
+  sentFiles: { file: OutgoingFile; opts?: { caption?: string; threadId?: string } }[] = [];
+  async sendFile(chatId: string, file: OutgoingFile, opts?: { caption?: string; threadId?: string }) {
+    this.sentFiles.push({ file, opts });
+    return { ...msg('9', opts?.caption ?? '', [{ kind: 'file', mime: file.mime, name: file.name }]), chatId };
+  }
   async downloadMedia() {
     this.downloads++;
     return this.media;
@@ -197,6 +202,31 @@ describe('GET /api/avatars/:accountId/:id', () => {
     const { fake, app, get } = await setup();
     fake.avatarFile = { data: Buffer.from('<svg onload=alert(1)>'), mime: 'image/svg+xml' };
     expect((await get('U3')).statusCode).toBe(404);
+    await app.close();
+  });
+});
+
+describe('POST /api/chats/:id/files', () => {
+  it('sends the raw body as a file with its name, type and caption', async () => {
+    const store = new Store();
+    const hub = new Hub(store);
+    const fake = new FakeConnector();
+    await hub.add(fake);
+    const app = await createServer(hub, store);
+    const post = (qs: string, body: Buffer | string, type = 'application/octet-stream') =>
+      app.inject({ method: 'POST', url: `/api/chats/fake%3A1%2Fc/files?${qs}`, headers: { 'content-type': type }, payload: body });
+
+    const res = await post('name=..%2Fnota.pdf&type=application%2Fpdf&caption=segue', Buffer.from('%PDF'));
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ id: 'fake:1/c/9', text: 'segue' });
+    expect(fake.sentFiles[0].file).toMatchObject({ name: '.._nota.pdf', mime: 'application/pdf' });
+    expect(fake.sentFiles[0].file.data.toString()).toBe('%PDF');
+    expect(store.feedItem('fake:1/c/9')).toBeDefined();
+
+    expect((await post('name=a&type=<script>', 'x')).statusCode).toBe(200);
+    expect(fake.sentFiles[1].file.mime).toBe('application/octet-stream');
+    expect((await post('name=a&threadId=other%2Fchat%2F1', 'x')).statusCode).toBe(400);
+    expect((await post('name=a', '')).statusCode).toBe(400);
     await app.close();
   });
 });

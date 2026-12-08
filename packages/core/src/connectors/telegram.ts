@@ -5,7 +5,8 @@ import { NewMessage, Raw, type NewMessageEvent } from 'telegram/events/index.js'
 import { LogLevel } from 'telegram/extensions/Logger.js';
 import { StringSession } from 'telegram/sessions/index.js';
 import type { Account, Chat, LoginPrompt, Message } from '../model.js';
-import type { Connector, ConnectorEvents, MediaFile } from './types.js';
+import { CustomFile } from 'telegram/client/uploads.js';
+import type { Connector, ConnectorEvents, MediaFile, OutgoingFile } from './types.js';
 import { entityName, mapAttachments, mapDialog, mapMessage, type TgMessageLike } from './telegram-map.js';
 
 type Entity = Api.User | Api.Chat | Api.Channel;
@@ -143,6 +144,21 @@ export class TelegramConnector implements Connector {
   async sendMessage(chatId: string, text: string): Promise<Message> {
     const native = this.nativeId(chatId);
     const sent = await this.client!.sendMessage(this.entity(native), { message: text });
+    const msg = mapMessage(this.account.id, sent as unknown as TgMessageLike, native);
+    this.touchChat(chatId, msg);
+    return msg;
+  }
+
+  /** Sends a file; images go as photos, everything else as a document. */
+  async sendFile(chatId: string, file: OutgoingFile, opts: { caption?: string } = {}): Promise<Message> {
+    const native = this.nativeId(chatId);
+    const photo = /^image\/(jpeg|png|webp)$/.test(file.mime) && file.data.length <= 10 * 1024 * 1024;
+    const sent = await this.client!.sendFile(this.entity(native), {
+      file: new CustomFile(file.name, file.data.length, '', file.data),
+      caption: opts.caption?.trim() || undefined,
+      forceDocument: !photo,
+      workers: 4,
+    });
     const msg = mapMessage(this.account.id, sent as unknown as TgMessageLike, native);
     this.touchChat(chatId, msg);
     return msg;

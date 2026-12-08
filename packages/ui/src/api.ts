@@ -31,6 +31,13 @@ export const api = {
     http<FeedItem[]>(`/api/chats/${encodeURIComponent(chatId)}/messages` + qs({ before })),
   send: (chatId: string, text: string, threadId?: string) =>
     http<FeedItem>(`/api/chats/${encodeURIComponent(chatId)}/messages`, { method: 'POST', body: JSON.stringify({ text, threadId }) }),
+  /** Uploads a file as the raw body; the caption goes along as its message text. */
+  sendFile: (chatId: string, file: File, opts: { caption?: string; threadId?: string } = {}) =>
+    http<FeedItem | { ok: true }>(
+      `/api/chats/${encodeURIComponent(chatId)}/files` +
+        qs({ name: file.name || 'arquivo', type: file.type || undefined, caption: opts.caption || undefined, threadId: opts.threadId }),
+      { method: 'POST', body: file, headers: { 'content-type': 'application/octet-stream' } },
+    ),
   thread: (messageId: string) => http<FeedItem[]>(`/api/messages/${encodeURIComponent(messageId)}/thread`),
   markRead: (chatId: string) => http<{ ok: true }>(`/api/chats/${encodeURIComponent(chatId)}/read`, { method: 'POST' }),
   columns: () => http<Column[]>('/api/columns'),
