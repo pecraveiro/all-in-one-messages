@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Message } from '../model.js';
 import { SlackConnector } from './slack.js';
-import { conversationTitle, mapFiles, mapSlackMessage, mentionedUsers, mrkdwnToText } from './slack-map.js';
+import { conversationTitle, encodeMentions, mapFiles, mapSlackMessage, mentionedUsers, mrkdwnToText } from './slack-map.js';
 
 const names: Record<string, string> = { U1: 'Ana', U2: 'Bia', ME: 'Pedro' };
 const nameOf = (id: string) => names[id];
@@ -41,6 +41,17 @@ describe('slack mapping', () => {
     expect(mapSlackMessage('slack:main', 'C1', { bot_profile: { name: 'CI' }, ts: '1.0' }, 'ME', nameOf).author).toBe('CI');
   });
 
+  it('encodes typed @names as real mentions', () => {
+    const people = [
+      { id: 'B1', handle: 'warehouseagent', name: 'warehouse-agent' },
+      { id: 'B2', handle: 'warehouse', name: 'Warehouse' },
+      { id: 'U1', handle: 'ana.souza', name: 'Ana Souza' },
+    ];
+    expect(encodeMentions('@warehouse-agent veja as backorders', people)).toBe('<@B1> veja as backorders');
+    expect(encodeMentions('oi @warehouse, @Ana Souza e @here!', people)).toBe('oi <@B2>, <@U1> e <!here>!');
+    expect(encodeMentions('mail a@warehouse.com, @ninguem, 1 < 2 & 3 > 2', people)).toBe('mail a@warehouse.com, @ninguem, 1 &lt; 2 &amp; 3 &gt; 2');
+  });
+
   it('maps files and skips the ones Slack hides', () => {
     expect(
       mapFiles([
@@ -61,6 +72,7 @@ function fakeSlack() {
     auth: { test: vi.fn(async () => ({ ok: true, user_id: 'ME', team: 'Acme' })) },
     users: {
       info: vi.fn(async ({ user }: { user: string }) => ({ user: { profile: { display_name: names[user] ?? '' }, name: user } })),
+      list: vi.fn(async () => ({ members: [{ id: 'B1', name: 'warehouse-agent', is_bot: true, profile: { display_name: '' } }, { id: 'U9', name: 'old', deleted: true }] })),
       conversations: vi.fn(async () => ({ channels: [{ id: 'C1', name: 'geral' }, { id: 'D1', is_im: true, user: 'U1' }] })),
     },
     conversations: {
@@ -144,6 +156,12 @@ describe('SlackConnector', () => {
     await c.listChats();
     const sent = await c.sendMessage('slack:main/C1', 'olá');
     expect(sent).toMatchObject({ id: 'slack:main/C1/400.0', author: 'Você', outgoing: true, text: 'olá' });
+
+    const tagged = await c.sendMessage('slack:main/C1', '@warehouse-agent veja');
+    expect(web.chat.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ text: '<@B1> veja' }));
+    expect(tagged.text).toBe('@warehouse-agent veja');
+    expect(await c.listPeople()).toEqual([{ id: 'B1', handle: 'warehouse-agent', name: 'warehouse-agent', bot: true }]);
+    expect(web.users.list).toHaveBeenCalledTimes(1);
 
     await c.markRead('slack:main/C1');
     await c.markRead('slack:main/C1');

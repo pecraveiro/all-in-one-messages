@@ -124,3 +124,39 @@ export function mapSlackMessage(accountId: string, channel: string, m: SlackMess
     ...(m.edited ? { editedAt: tsToMs(m.edited.ts) } : {}),
   };
 }
+
+const BROADCASTS: Record<string, string> = { here: '<!here>', channel: '<!channel>', everyone: '<!everyone>' };
+
+/**
+ * Turns typed "@name" into Slack mentions (<@U123>) so the person is notified;
+ * Slack only links mentions written in that form. Matches handles, display and
+ * real names (longest first, case-insensitive). Also escapes &, < and >, which
+ * Slack reserves for its own markup.
+ */
+export function encodeMentions(text: string, people: { id: string; handle: string; name: string }[]): string {
+  const escaped = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const keys: [string, string][] = Object.entries(BROADCASTS);
+  for (const p of people) {
+    for (const k of new Set([p.handle, p.name].filter(Boolean))) keys.push([k.toLowerCase(), `<@${p.id}>`]);
+  }
+  keys.sort((a, b) => b[0].length - a[0].length);
+
+  let out = '';
+  let i = 0;
+  while (i < escaped.length) {
+    const ch = escaped[i];
+    const atWordStart = i === 0 || /[\s(\[{"'“]/.test(escaped[i - 1]);
+    if (ch === '@' && atWordStart) {
+      const rest = escaped.slice(i + 1).toLowerCase();
+      const hit = keys.find(([k]) => rest.startsWith(k) && !/[\p{L}\p{N}_.-]/u.test(rest[k.length] ?? ''));
+      if (hit) {
+        out += hit[1];
+        i += 1 + hit[0].length;
+        continue;
+      }
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}

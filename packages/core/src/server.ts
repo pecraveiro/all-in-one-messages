@@ -44,6 +44,8 @@ export async function createServer(hub: Hub, store: Store, opts: ServerOptions =
 
   app.get('/api/accounts', async () => hub.accounts());
 
+  app.get<{ Params: { id: string } }>('/api/accounts/:id/people', async (req) => hub.people(req.params.id));
+
   app.post<{ Params: { id: string }; Body: { value?: string } }>('/api/accounts/:id/login', async (req, reply) => {
     const value = req.body?.value?.trim();
     if (!value) return reply.code(400).send({ error: 'value is required' });

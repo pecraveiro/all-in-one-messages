@@ -1,6 +1,6 @@
-import type { Account, Attachment, Chat, Column, ColumnFilter, FeedItem, Network, ServerEvent } from '@allinone/core/model';
+import type { Account, Attachment, Chat, Column, ColumnFilter, FeedItem, Network, Person, ServerEvent } from '@allinone/core/model';
 
-export type { Account, Attachment, Chat, Column, ColumnFilter, FeedItem, Network, ServerEvent };
+export type { Account, Attachment, Chat, Column, ColumnFilter, FeedItem, Network, Person, ServerEvent };
 
 async function http<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
@@ -22,6 +22,7 @@ export const api = {
     http<{ ok: true }>(`/api/accounts/${encodeURIComponent(accountId)}/login`, { method: 'POST', body: JSON.stringify({ value }) }),
   restartLogin: (accountId: string) =>
     http<{ ok: true }>(`/api/accounts/${encodeURIComponent(accountId)}/login/restart`, { method: 'POST' }),
+  people: (accountId: string) => http<Person[]>(`/api/accounts/${encodeURIComponent(accountId)}/people`),
   chats: (filter: ColumnFilter & { unread?: boolean } = {}) =>
     http<Chat[]>('/api/chats' + qs({ network: filter.network, chatType: filter.chatType, unread: filter.unread ? 1 : undefined })),
   feed: (filter: ColumnFilter, before?: number) =>

@@ -1,4 +1,4 @@
-import type { Account, Attachment, Chat, Message } from '../model.js';
+import type { Account, Attachment, Chat, Message, Person } from '../model.js';
 
 export interface MediaFile {
   data: Buffer;
@@ -41,5 +41,7 @@ export interface Connector {
   downloadMedia?(messageId: string, attachment?: Attachment): Promise<MediaFile | undefined>;
   /** Abandons the current login and starts over from the first step (e.g. wrong phone). */
   restartLogin?(): void;
+  /** People that can be @mentioned, for autocomplete. */
+  listPeople?(): Promise<Person[]>;
   on<E extends keyof ConnectorEvents>(event: E, listener: ConnectorEvents[E]): void;
 }

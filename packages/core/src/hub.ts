@@ -135,6 +135,11 @@ export class Hub {
     return item ?? msg;
   }
 
+  async people(accountId: string) {
+    const c = this.connectors.get(accountId);
+    return c?.listPeople ? c.listPeople() : [];
+  }
+
   async markRead(chatId: string) {
     await this.connectorFor(chatId).markRead(chatId);
     const chat = this.store.getChat(chatId);

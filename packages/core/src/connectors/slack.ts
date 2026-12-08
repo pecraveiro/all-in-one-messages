@@ -1,9 +1,10 @@
 import { EventEmitter } from 'node:events';
 import { LogLevel, SocketModeClient } from '@slack/socket-mode';
 import { WebClient } from '@slack/web-api';
-import type { Account, Attachment, Chat, Message } from '../model.js';
+import type { Account, Attachment, Chat, Message, Person } from '../model.js';
 import type { Connector, ConnectorEvents, MediaFile } from './types.js';
 import {
+  encodeMentions,
   mapConversation,
   mapSlackMessage,
   mentionedUsers,
@@ -49,6 +50,8 @@ export class SlackConnector implements Connector {
   private chats = new Map<string, Chat>();
   /** conversations.mark needs *:write scopes the app may not have; stop trying after missing_scope. */
   private canMark = true;
+  /** Workspace members, for mentions; refreshed every few minutes. */
+  private people?: { at: number; list: Promise<Person[]> };
 
   constructor(private opts: SlackOptions) {
     this.account = { id: `slack:${opts.name ?? 'main'}`, network: 'slack', label: 'Slack', status: 'disconnected' };
@@ -147,11 +150,38 @@ export class SlackConnector implements Connector {
 
   async sendMessage(chatId: string, text: string): Promise<Message> {
     const channel = this.nativeId(chatId);
-    const res = await this.web.chat.postMessage({ channel, text });
-    const sent = (res.message ?? { ts: res.ts!, user: this.me, text }) as SlackMessage;
+    const encoded = encodeMentions(text, await this.listPeople().catch(() => []));
+    const res = await this.web.chat.postMessage({ channel, text: encoded, link_names: true });
+    const sent = (res.message ?? { ts: res.ts!, user: this.me, text: encoded }) as SlackMessage;
+    await this.resolveNames(mentionedUsers(sent.text));
     const msg = mapSlackMessage(this.account.id, channel, { ...sent, user: sent.user ?? this.me }, this.me, this.nameOf);
     this.touch(chatId, msg.ts);
     return msg;
+  }
+
+  listPeople(): Promise<Person[]> {
+    if (!this.people || Date.now() - this.people.at > 10 * 60_000) {
+      const list = this.loadPeople();
+      this.people = { at: Date.now(), list };
+      list.catch(() => (this.people = undefined));
+    }
+    return this.people.list;
+  }
+
+  private async loadPeople(): Promise<Person[]> {
+    const people: Person[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await this.web.users.list({ limit: 200, cursor });
+      for (const u of page.members ?? []) {
+        if (!u.id || !u.name || u.deleted) continue;
+        const name = u.profile?.display_name || u.profile?.real_name || u.real_name || u.name;
+        people.push({ id: u.id, handle: u.name, name, ...(u.is_bot || u.id === 'USLACKBOT' ? { bot: true } : {}) });
+        this.names.set(u.id, name);
+      }
+      cursor = page.response_metadata?.next_cursor || undefined;
+    } while (cursor);
+    return people;
   }
 
   async markRead(chatId: string) {

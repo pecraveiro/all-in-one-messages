@@ -89,6 +89,16 @@ export interface Column {
 }
 
 /** Events pushed from the core to the UI over the WebSocket. */
+/** Someone who can be @mentioned in an account (for the composer's autocomplete). */
+export interface Person {
+  id: string;
+  /** What to type after "@" (Slack's username). */
+  handle: string;
+  /** Display or real name. */
+  name: string;
+  bot?: boolean;
+}
+
 export type ServerEvent =
   | { type: 'message'; item: FeedItem }
   | { type: 'chat'; chat: Chat }
