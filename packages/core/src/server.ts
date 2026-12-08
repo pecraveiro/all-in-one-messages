@@ -74,7 +74,7 @@ export async function createServer(hub: Hub, store: Store, opts: ServerOptions =
   );
 
   app.get<{ Params: { id: string }; Querystring: { before?: string } }>('/api/chats/:id/messages', async (req) =>
-    hub.loadOlder(req.params.id, req.query.before ? Number(req.query.before) : Date.now() + 1),
+    req.query.before ? hub.loadOlder(req.params.id, Number(req.query.before)) : hub.loadLatest(req.params.id),
   );
 
   app.post<{ Params: { id: string }; Body: { text?: string } }>('/api/chats/:id/messages', async (req, reply) => {

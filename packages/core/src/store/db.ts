@@ -21,7 +21,8 @@ CREATE TABLE IF NOT EXISTS messages (
   attachments TEXT NOT NULL DEFAULT '[]',
   ts INTEGER NOT NULL,
   outgoing INTEGER NOT NULL DEFAULT 0,
-  edited_at INTEGER
+  edited_at INTEGER,
+  rich TEXT
 );
 CREATE INDEX IF NOT EXISTS messages_ts ON messages(ts DESC);
 CREATE INDEX IF NOT EXISTS messages_chat_ts ON messages(chat_id, ts DESC);
@@ -50,6 +51,8 @@ const toChat = (r: Row): Chat => ({
   lastMessageAt: Number(r.last_message_at),
 });
 
+const richJson = (m: Message) => (m.rich?.length ? JSON.stringify(m.rich) : null);
+
 const toFeedItem = (r: Row): FeedItem => ({
   id: r.id as string,
   chatId: r.chat_id as string,
@@ -61,6 +64,7 @@ const toFeedItem = (r: Row): FeedItem => ({
   ts: Number(r.ts),
   outgoing: Boolean(r.outgoing),
   ...(r.edited_at ? { editedAt: Number(r.edited_at) } : {}),
+  ...(r.rich ? { rich: JSON.parse(r.rich as string) } : {}),
   chatTitle: (r.chat_title as string) ?? '',
   chatType: (r.chat_type as FeedItem['chatType']) ?? 'dm',
 });
@@ -79,6 +83,7 @@ export class Store {
   private migrate() {
     const cols = (this.db.prepare('PRAGMA table_info(messages)').all() as Row[]).map((r) => r.name);
     if (!cols.includes('edited_at')) this.db.exec('ALTER TABLE messages ADD COLUMN edited_at INTEGER');
+    if (!cols.includes('rich')) this.db.exec('ALTER TABLE messages ADD COLUMN rich TEXT');
   }
 
   upsertChat(c: Chat) {
@@ -96,23 +101,23 @@ export class Store {
   insertMessage(m: Message) {
     this.db
       .prepare(
-        `INSERT INTO messages (id, chat_id, account_id, network, author, text, attachments, ts, outgoing, edited_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO messages (id, chat_id, account_id, network, author, text, attachments, ts, outgoing, edited_at, rich)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
-           author = excluded.author, text = excluded.text, attachments = excluded.attachments,
+           author = excluded.author, text = excluded.text, attachments = excluded.attachments, rich = excluded.rich,
            edited_at = COALESCE(excluded.edited_at, messages.edited_at)`,
       )
       .run(
         m.id, m.chatId, m.accountId, m.network, m.author, m.text, JSON.stringify(m.attachments), m.ts,
-        m.outgoing ? 1 : 0, m.editedAt ?? null,
+        m.outgoing ? 1 : 0, m.editedAt ?? null, richJson(m),
       );
   }
 
   /** Applies an edit to a stored message; returns false if it is not stored. */
   updateMessage(m: Message): boolean {
     const res = this.db
-      .prepare('UPDATE messages SET text = ?, attachments = ?, edited_at = ? WHERE id = ?')
-      .run(m.text, JSON.stringify(m.attachments), m.editedAt ?? Date.now(), m.id);
+      .prepare('UPDATE messages SET text = ?, attachments = ?, edited_at = ?, rich = ? WHERE id = ?')
+      .run(m.text, JSON.stringify(m.attachments), m.editedAt ?? Date.now(), richJson(m), m.id);
     return Number(res.changes) > 0;
   }
 

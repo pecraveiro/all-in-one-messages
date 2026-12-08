@@ -4,6 +4,7 @@ import { useLiveEvent } from '../live';
 import { Attachments } from '../columns/Attachments';
 import { timeLabel } from '../columns/MessageCard';
 import { Composer } from './Composer';
+import { RichText } from '../RichText';
 import { NetworkIcon } from '../icons';
 
 /** Side panel with a single conversation, oldest message at the top. */
@@ -60,7 +61,7 @@ export function ThreadPanel({ chatId, onClose, onPin }: { chatId: string; onClos
           <div key={m.id} className={m.outgoing ? 'flex justify-end' : 'flex'}>
             <div className={`max-w-[85%] rounded-lg px-3 py-2 text-sm ${m.outgoing ? 'bg-sky-600 text-white' : 'bg-zinc-800'}`}>
               {!m.outgoing && chat?.type !== 'dm' && <div className="mb-0.5 text-xs font-semibold text-zinc-400">{m.author}</div>}
-              {m.text && <div className="whitespace-pre-wrap break-words">{m.text}</div>}
+              {m.text && <RichText item={m} accent={m.outgoing} className="block" />}
               <Attachments item={m} />
               <div className={`mt-1 text-right text-[10px] ${m.outgoing ? 'text-sky-100/70' : 'text-zinc-500'}`}>
                 {m.editedAt && 'editada · '}

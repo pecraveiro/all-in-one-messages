@@ -70,7 +70,10 @@ export class Hub {
       const live = new Set(chats.map((c) => c.id));
       for (const id of this.store.chatIds(connector.account.id)) if (!live.has(id)) this.removeChat(id);
       // Most recent chats first so the columns fill up quickly.
-      for (const chat of chats.sort((a, b) => b.lastMessageAt - a.lastMessageAt).slice(0, 60)) {
+      // Some networks (Slack) don't say when a chat was last active; fall back
+      // to what is stored so the busiest chats are refreshed first.
+      const lastAt = (c: Chat) => c.lastMessageAt || this.store.getChat(c.id)?.lastMessageAt || 0;
+      for (const chat of chats.sort((a, b) => lastAt(b) - lastAt(a)).slice(0, 60)) {
         for (const msg of await connector.getMessages(chat.id, { limit: 20 })) this.store.insertMessage(msg);
         this.emit({ type: 'chat', chat: this.store.getChat(chat.id) ?? chat });
       }
@@ -109,6 +112,28 @@ export class Hub {
   }
 
   /** Loads older history from the network into the store when the local copy runs out. */
+  /**
+   * Latest page of a chat, refreshed from the network when it is opened (catches
+   * up on messages missed while closed and refreshes stored copies). Falls back
+   * to what is stored if the network is slow or fails.
+   */
+  async loadLatest(chatId: string, limit = 50) {
+    const remote = this.connectorFor(chatId).getMessages(chatId, { limit });
+    let expire = () => {};
+    const timeout = new Promise<undefined>((r) => (expire = () => r(undefined)));
+    const timer = setTimeout(() => expire(), 4000);
+    try {
+      const msgs = await Promise.race([remote, timeout]);
+      for (const m of msgs ?? []) this.store.insertMessage(m);
+    } catch (e) {
+      console.error(`refresh of ${chatId} failed`, e);
+    } finally {
+      clearTimeout(timer);
+    }
+    remote.catch(() => {});
+    return this.store.feed({ chatId }, { limit });
+  }
+
   async loadOlder(chatId: string, before: number, limit = 50) {
     const local = this.store.feed({ chatId }, { before, limit });
     if (local.length >= limit) return local;

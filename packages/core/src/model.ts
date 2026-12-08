@@ -50,6 +50,25 @@ export interface Attachment {
   ref?: string;
 }
 
+/**
+ * A run of formatted text. Every network's formatting (Slack mrkdwn, Telegram
+ * entities) is translated to a list of these, which the UI renders.
+ */
+export interface Span {
+  text: string;
+  b?: true;
+  i?: true;
+  s?: true;
+  u?: true;
+  code?: true;
+  /** Multi-line code block. */
+  pre?: true;
+  quote?: true;
+  /** An @mention or #channel. */
+  mention?: true;
+  href?: string;
+}
+
 export interface Message {
   /** Global id: `${chatId}/${nativeId}`. */
   id: string;
@@ -65,6 +84,8 @@ export interface Message {
   outgoing: boolean;
   /** Epoch millis of the last edit, if edited. */
   editedAt?: number;
+  /** Formatted version of `text`, when the message has any formatting. */
+  rich?: Span[];
 }
 
 /** A message joined with the chat it belongs to, as shown in columns. */

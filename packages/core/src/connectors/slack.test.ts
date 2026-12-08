@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Message } from '../model.js';
 import { SlackConnector } from './slack.js';
-import { conversationTitle, encodeMentions, mapFiles, mapSlackMessage, mentionedUsers, mrkdwnToText } from './slack-map.js';
+import { conversationTitle, encodeMentions, mapFiles, parseMrkdwn, mapSlackMessage, mentionedUsers, mrkdwnToText } from './slack-map.js';
 
 const names: Record<string, string> = { U1: 'Ana', U2: 'Bia', ME: 'Pedro' };
 const nameOf = (id: string) => names[id];
@@ -16,7 +16,7 @@ describe('slack mapping', () => {
 
   it('turns mrkdwn tokens into readable text', () => {
     expect(mrkdwnToText('oi <@U1>, veja <#C9|deploys> &amp; <https://x.dev|o PR> <!here>', nameOf)).toBe(
-      'oi @Ana, veja #deploys & o PR (https://x.dev) @here',
+      'oi @Ana, veja #deploys & o PR @here',
     );
     expect(mrkdwnToText('<https://x.dev> &lt;3', nameOf)).toBe('https://x.dev <3');
     expect(mentionedUsers('<@U1> e <@W2|bia>')).toEqual(['U1', 'W2']);
@@ -39,6 +39,46 @@ describe('slack mapping', () => {
     });
     expect(mapSlackMessage('slack:main', 'C1', { user: 'ME', ts: '1.0' }, 'ME', nameOf)).toMatchObject({ author: 'Você', outgoing: true });
     expect(mapSlackMessage('slack:main', 'C1', { bot_profile: { name: 'CI' }, ts: '1.0' }, 'ME', nameOf).author).toBe('CI');
+  });
+
+  it('parses mrkdwn formatting into spans', () => {
+    expect(parseMrkdwn('Há _61 SKUs em Short_ e *2* ~x~ na tela', nameOf)).toEqual([
+      { text: 'Há ' },
+      { text: '61 SKUs em Short', i: true },
+      { text: ' e ' },
+      { text: '2', b: true },
+      { text: ' ' },
+      { text: 'x', s: true },
+      { text: ' na tela' },
+    ]);
+    expect(parseMrkdwn('• `F00119-SC-W-30CT-IM` YoBurn (BH Ever, _RMF_, -27)', nameOf)).toEqual([
+      { text: '• ' },
+      { text: 'F00119-SC-W-30CT-IM', code: true },
+      { text: ' YoBurn (BH Ever, ' },
+      { text: 'RMF', i: true },
+      { text: ', -27)' },
+    ]);
+    // Bold with italic inside, links, mentions.
+    expect(parseMrkdwn('*a _b_* <https://x.dev|PR> <@U1>', nameOf)).toEqual([
+      { text: 'a ', b: true },
+      { text: 'b', b: true, i: true },
+      { text: ' ' },
+      { text: 'PR', href: 'https://x.dev' },
+      { text: ' ' },
+      { text: '@Ana', mention: true },
+    ]);
+  });
+
+  it('leaves snake_case, emoji names and unsafe links alone; handles code blocks and quotes', () => {
+    expect(parseMrkdwn('use foo_bar_baz :small_orange_diamond: 2*3*4', nameOf)).toEqual([{ text: 'use foo_bar_baz 🔸 2*3*4' }]);
+    expect(parseMrkdwn('<javascript:alert(1)|clique>', nameOf)).toEqual([{ text: 'clique' }]);
+    expect(parseMrkdwn('antes\n```\nconst a = 1 &lt; 2\n```\n&gt; citado\nfim', nameOf)).toEqual([
+      { text: 'antes\n' },
+      { text: 'const a = 1 < 2\n', pre: true },
+      { text: '\n' },
+      { text: 'citado\n', quote: true },
+      { text: 'fim' },
+    ]);
   });
 
   it('encodes typed @names as real mentions', () => {
@@ -78,9 +118,15 @@ function fakeSlack() {
     conversations: {
       history: vi.fn(async () => ({
         messages: [
-          { user: 'U1', text: 'nova', ts: '300.0' },
+          { user: 'U1', text: 'nova', ts: '300.0', thread_ts: '300.0', reply_count: 1 },
           { user: 'U2', text: 'lida', ts: '200.0' },
           { user: 'ME', text: 'minha', ts: '250.0' },
+        ],
+      })),
+      replies: vi.fn(async () => ({
+        messages: [
+          { user: 'U1', text: 'nova', ts: '300.0', thread_ts: '300.0' },
+          { user: 'U2', text: 'resposta _na thread_', ts: '310.0', thread_ts: '300.0' },
         ],
       })),
       info: vi.fn(async ({ channel }: { channel: string }) => ({
@@ -112,9 +158,12 @@ describe('SlackConnector', () => {
 
     let chat: { unread: number; lastMessageAt: number } | undefined;
     c.on('chat', (x) => (chat = x));
-    await c.getMessages('slack:main/C1');
-    // Only "nova" is after last_read (210) and not mine.
-    expect(chat).toMatchObject({ unread: 1, lastMessageAt: 300_000 });
+    const msgs = await c.getMessages('slack:main/C1');
+    // Thread replies are fetched too (history leaves them out), newest first.
+    expect(msgs.map((m) => m.text)).toEqual(['resposta na thread', 'nova', 'minha', 'lida']);
+    expect(msgs[0].rich).toContainEqual({ text: 'na thread', i: true });
+    // "nova" and the reply are after last_read (210) and not mine.
+    expect(chat).toMatchObject({ unread: 2, lastMessageAt: 310_000 });
 
     // Slack's own counter wins when present (it covers older pages too).
     web.conversations.info.mockResolvedValueOnce({ channel: { id: 'C1', last_read: '210.0', unread_count_display: 42 } } as never);

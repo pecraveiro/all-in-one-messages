@@ -1,6 +1,7 @@
 import type { FeedItem } from '../api';
 import { NetworkIcon } from '../icons';
 import { Attachments } from './Attachments';
+import { RichText } from '../RichText';
 
 export const timeLabel = (ts: number) => {
   const diff = Date.now() - ts;
@@ -27,7 +28,11 @@ export function MessageCard({ item, onOpen, showChat = true }: { item: FeedItem;
       </div>
       <div className="mt-1 text-sm break-words">
         <span className={item.outgoing ? 'font-semibold text-sky-400' : 'font-semibold text-zinc-100'}>{item.author}</span>
-        {item.text && <span className="text-zinc-300">: {item.text}</span>}
+        {item.text && (
+          <span className="text-zinc-300">
+            : <RichText item={item} inert />
+          </span>
+        )}
         {item.editedAt && <span className="ml-1 text-xs text-zinc-500">(editada)</span>}
       </div>
       <Attachments item={item} compact />

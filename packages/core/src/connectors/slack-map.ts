@@ -1,5 +1,6 @@
-import type { Attachment, Chat, ChatType, Message } from '../model.js';
+import type { Attachment, Chat, ChatType, Message, Span } from '../model.js';
 import { chatGlobalId, messageGlobalId } from '../model.js';
+import { compact, hasFormatting, plainText, safeHref } from '../rich.js';
 import { replaceEmoji } from './slack-emoji.js';
 
 // Pure mapping from Slack Web API objects to the unified model.
@@ -24,6 +25,8 @@ export interface SlackMessage {
   ts: string;
   edited?: { ts: string };
   files?: SlackFile[];
+  thread_ts?: string;
+  reply_count?: number;
 }
 
 export interface SlackConversation {
@@ -67,19 +70,68 @@ export function mentionedUsers(text = ''): string[] {
   return [...text.matchAll(/<@([UW][A-Z0-9]+)(?:\|[^>]*)?>/g)].map((m) => m[1]);
 }
 
-/** Turns Slack mrkdwn tokens (<@U1>, <#C1|geral>, <url|label>) into plain readable text. */
-export function mrkdwnToText(text: string, nameOf: NameOf): string {
-  const out = text.replace(/<([^>]+)>/g, (_, inner: string) => {
-    const [target, label] = inner.split('|', 2);
-    if (target.startsWith('@')) return '@' + (label ?? nameOf(target.slice(1)) ?? target.slice(1));
-    if (target.startsWith('#')) return '#' + (label ?? target.slice(1));
-    if (target.startsWith('!subteam^')) return label ?? '@grupo';
-    if (target.startsWith('!')) return '@' + (label ?? target.slice(1).split('^')[0]);
-    if (target.startsWith('mailto:')) return label ?? target.slice(7);
-    return label && label !== target ? `${label} (${target})` : target;
-  });
-  return replaceEmoji(out).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+const decode = (t: string) => replaceEmoji(t).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+
+/** A <...> token: mention, channel, broadcast or link. */
+function angleToken(inner: string, nameOf: NameOf): Span {
+  const [target, label] = inner.split('|', 2);
+  if (target.startsWith('@')) return { text: '@' + (label ?? nameOf(target.slice(1)) ?? target.slice(1)), mention: true };
+  if (target.startsWith('#')) return { text: '#' + (label ?? target.slice(1)), mention: true };
+  if (target.startsWith('!subteam^')) return { text: label ?? '@grupo', mention: true };
+  if (target.startsWith('!')) return { text: '@' + (label ?? target.slice(1).split('^')[0]), mention: true };
+  const href = safeHref(target);
+  const text = decode(label ?? (target.startsWith('mailto:') ? target.slice(7) : target));
+  return href ? { text, href } : { text };
 }
+
+// `code`, <token>, and *bold* / _italic_ / ~strike~ delimited at word edges
+// (so snake_case and :emoji_names: are left alone).
+const INLINE =
+  /`([^`\n]+)`|<([^>\n]+)>|(?<![^\s(\[{"'“.,;:!?\-\/])([*_~])(?=\S)([^\n]*?\S)\3(?![^\s)\]}"'”.,;:!?\-\/])/g;
+const EMPHASIS: Record<string, Omit<Span, 'text'>> = { '*': { b: true }, _: { i: true }, '~': { s: true } };
+
+function parseInline(text: string, flags: Omit<Span, 'text'>, nameOf: NameOf): Span[] {
+  const out: Span[] = [];
+  let last = 0;
+  for (const m of text.matchAll(new RegExp(INLINE))) {
+    if (m.index > last) out.push({ ...flags, text: decode(text.slice(last, m.index)) });
+    if (m[1] !== undefined) out.push({ ...flags, code: true, text: decode(m[1]) });
+    else if (m[2] !== undefined) out.push({ ...flags, ...angleToken(m[2], nameOf) });
+    else out.push(...parseInline(m[4], { ...flags, ...EMPHASIS[m[3]] }, nameOf));
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) out.push({ ...flags, text: decode(text.slice(last)) });
+  return out;
+}
+
+/** Slack mrkdwn (as the API sends it, with &lt; &gt; &amp; escaped) as formatted spans. */
+export function parseMrkdwn(text: string, nameOf: NameOf): Span[] {
+  const spans: Span[] = [];
+  const parts = text.split(/```/);
+  parts.forEach((part, n) => {
+    // Odd parts sit between ``` fences (an unclosed fence is plain text).
+    if (n % 2 === 1 && n < parts.length - 1) {
+      spans.push({ text: decode(part.replace(/^\n/, '').replace(/<([^>\n]+)>/g, (_, t: string) => angleToken(t, nameOf).text)), pre: true });
+      return;
+    }
+    let quoteRest = false;
+    part.split('\n').forEach((line, i, lines) => {
+      const nl = i < lines.length - 1 ? '\n' : '';
+      if (line.startsWith('&gt;&gt;&gt;')) {
+        quoteRest = true;
+        line = line.slice(12).replace(/^ /, '');
+      }
+      const quoted = quoteRest || line.startsWith('&gt;');
+      if (quoted && !quoteRest) line = line.replace(/^&gt; ?/, '');
+      spans.push(...parseInline(line, quoted ? { quote: true } : {}, nameOf));
+      if (nl) spans.push(quoted ? { text: nl, quote: true } : { text: nl });
+    });
+  });
+  return compact(spans);
+}
+
+/** Slack mrkdwn as plain readable text. */
+export const mrkdwnToText = (text: string, nameOf: NameOf) => plainText(parseMrkdwn(text, nameOf));
 
 const kindOf = (mime = ''): Attachment['kind'] =>
   /^image\/(jpeg|png|gif|webp)$/.test(mime)
@@ -105,6 +157,7 @@ export function mapFiles(files: SlackFile[] = []): Attachment[] {
 
 export function mapSlackMessage(accountId: string, channel: string, m: SlackMessage, me: string | undefined, nameOf: NameOf): Message {
   const chatId = chatGlobalId(accountId, channel);
+  const spans = parseMrkdwn(m.text ?? '', nameOf);
   const outgoing = Boolean(me && m.user === me);
   const author = outgoing
     ? 'Você'
@@ -117,11 +170,12 @@ export function mapSlackMessage(accountId: string, channel: string, m: SlackMess
     accountId,
     network: 'slack',
     author,
-    text: mrkdwnToText(m.text ?? '', nameOf),
+    text: plainText(spans),
     attachments: mapFiles(m.files),
     ts: tsToMs(m.ts),
     outgoing,
     ...(m.edited ? { editedAt: tsToMs(m.edited.ts) } : {}),
+    ...(hasFormatting(spans) ? { rich: spans } : {}),
   };
 }
 

@@ -1,9 +1,32 @@
 import { describe, expect, it } from 'vitest';
-import { entityName, mapAttachments, mapDialog, mapMessage } from './telegram-map.js';
+import { entityName, mapAttachments, mapDialog, mapEntities, mapMessage } from './telegram-map.js';
 
 const ACC = 'telegram:main';
 
 describe('telegram mapping', () => {
+  it('turns entities into formatted spans', () => {
+    const text = 'Oferta 🔥 hoje: veja site.com ou aqui @ana';
+    // Offsets are UTF-16, like JS strings: the emoji counts as 2.
+    expect(
+      mapEntities(text, [
+        { className: 'MessageEntityBold', offset: 0, length: 6 },
+        { className: 'MessageEntityItalic', offset: 10, length: 4 },
+        { className: 'MessageEntityUrl', offset: 21, length: 8 },
+        { className: 'MessageEntityTextUrl', offset: 33, length: 4, url: 'javascript:alert(1)' },
+        { className: 'MessageEntityMention', offset: 38, length: 4 },
+      ]),
+    ).toEqual([
+      { text: 'Oferta', b: true },
+      { text: ' 🔥 ' },
+      { text: 'hoje', i: true },
+      { text: ': veja ' },
+      { text: 'site.com', href: 'https://site.com' },
+      { text: ' ou aqui ' },
+      { text: '@ana', mention: true },
+    ]);
+    expect(mapEntities('sem nada', [])).toBeUndefined();
+  });
+
   it('maps dialogs to chats with the right type', () => {
     const base = { unreadCount: 2, date: 1_700_000_000 };
     expect(mapDialog(ACC, { ...base, id: 42, name: 'Ana', isUser: true, isGroup: false, isChannel: false })).toEqual({

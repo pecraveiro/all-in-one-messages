@@ -118,12 +118,31 @@ export class SlackConnector implements Connector {
       latest: opts.before ? msToTs(opts.before) : undefined,
     });
     const raw = (res.messages ?? []) as SlackMessage[];
+    raw.push(...(await this.threadReplies(channel, raw)));
     await this.resolveNames(raw.flatMap((m) => [...(m.user ? [m.user] : []), ...mentionedUsers(m.text)]));
-    const msgs = raw.map((m) => mapSlackMessage(this.account.id, channel, m, this.me, this.nameOf));
+    const msgs = raw.map((m) => mapSlackMessage(this.account.id, channel, m, this.me, this.nameOf)).sort((a, b) => b.ts - a.ts);
 
     // First page: refresh the chat's position and unread count.
     if (!opts.before) await this.refreshChat(chatId, channel, msgs);
     return msgs;
+  }
+
+  /**
+   * conversations.history leaves out thread replies (e.g. a bot answering in a
+   * thread); fetch them for the most recent threads on the page.
+   */
+  private async threadReplies(channel: string, page: SlackMessage[]): Promise<SlackMessage[]> {
+    const threads = page.filter((m) => m.reply_count && m.thread_ts === m.ts).slice(0, 5);
+    const replies: SlackMessage[] = [];
+    for (const parent of threads) {
+      try {
+        const res = await this.web.conversations.replies({ channel, ts: parent.ts, limit: 50 });
+        for (const m of (res.messages ?? []) as SlackMessage[]) if (m.ts !== parent.ts) replies.push(m);
+      } catch {
+        // Replies are a bonus; the page is still useful without them.
+      }
+    }
+    return replies;
   }
 
   private async refreshChat(chatId: string, channel: string, newestFirst: Message[]) {
