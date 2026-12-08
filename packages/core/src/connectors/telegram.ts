@@ -148,6 +148,16 @@ export class TelegramConnector implements Connector {
     return msg;
   }
 
+  /** Small profile photo of a user, group or channel (by peer id). */
+  async getAvatar(id: string): Promise<MediaFile | undefined> {
+    if (!/^-?\d+$/.test(id) || !this.client) return undefined;
+    const entity = this.entities.get(id) ?? (await this.client.getEntity(id).catch(() => undefined));
+    if (!entity || !('photo' in entity) || !entity.photo || entity.photo.className.endsWith('Empty')) return undefined;
+    const data = await this.client.downloadProfilePhoto(entity, { isBig: false });
+    if (!data || typeof data === 'string' || !data.length) return undefined;
+    return { data: Buffer.from(data), mime: 'image/jpeg' };
+  }
+
   async markRead(chatId: string) {
     const native = this.nativeId(chatId);
     await this.client!.markAsRead(this.entity(native));

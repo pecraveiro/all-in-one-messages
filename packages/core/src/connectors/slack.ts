@@ -8,6 +8,7 @@ import {
   mapConversation,
   mapSlackMessage,
   mentionedUsers,
+  usersIn,
   msToTs,
   tsToMs,
   type SlackConversation,
@@ -27,6 +28,8 @@ export interface SlackOptions {
 
 /** Hosts we send the user token to when downloading files. */
 const FILE_HOST = /^https:\/\/([a-z0-9-]+\.)*slack\.com\//;
+/** Where Slack serves profile pictures (public URLs, fetched without the token). */
+const AVATAR_HOST = /^https:\/\/(([a-z0-9-]+\.)*slack-edge\.com|secure\.gravatar\.com)\//;
 
 interface SlackEvent extends Partial<SlackMessage> {
   type: string;
@@ -47,6 +50,8 @@ export class SlackConnector implements Connector {
   private socket: SocketModeClient;
   private me?: string;
   private names = new Map<string, string>();
+  /** Profile picture URL per user id, filled with the names. */
+  private avatars = new Map<string, string>();
   private chats = new Map<string, Chat>();
   /** conversations.mark needs *:write scopes the app may not have; stop trying after missing_scope. */
   private canMark = true;
@@ -119,12 +124,41 @@ export class SlackConnector implements Connector {
     });
     const raw = (res.messages ?? []) as SlackMessage[];
     raw.push(...(await this.threadReplies(channel, raw)));
-    await this.resolveNames(raw.flatMap((m) => [...(m.user ? [m.user] : []), ...mentionedUsers(m.text)]));
+    await this.resolveNames(raw.flatMap(usersIn));
     const msgs = raw.map((m) => mapSlackMessage(this.account.id, channel, m, this.me, this.nameOf)).sort((a, b) => b.ts - a.ts);
 
     // First page: refresh the chat's position and unread count.
     if (!opts.before) await this.refreshChat(chatId, channel, msgs);
     return msgs;
+  }
+
+  async getReplies(messageId: string): Promise<Message[]> {
+    const cut = messageId.lastIndexOf('/');
+    const channel = this.nativeId(messageId.slice(0, cut));
+    const ts = messageId.slice(cut + 1);
+    const raw: SlackMessage[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await this.web.conversations.replies({ channel, ts, limit: 200, cursor });
+      raw.push(...((page.messages ?? []) as SlackMessage[]));
+      cursor = page.response_metadata?.next_cursor || undefined;
+    } while (cursor && raw.length < 1000);
+    await this.resolveNames(raw.flatMap(usersIn));
+    return raw.map((m) => mapSlackMessage(this.account.id, channel, m, this.me, this.nameOf));
+  }
+
+  async getAvatar(userId: string): Promise<MediaFile | undefined> {
+    if (!/^[UWB][A-Z0-9]+$/.test(userId)) return undefined;
+    if (!this.avatars.has(userId)) {
+      this.names.delete(userId);
+      await this.resolveNames([userId]);
+    }
+    const url = this.avatars.get(userId);
+    if (!url || !AVATAR_HOST.test(url)) return undefined;
+    const res = await fetch(url);
+    const mime = res.headers.get('content-type') ?? '';
+    if (!res.ok || !mime.startsWith('image/')) return undefined;
+    return { data: Buffer.from(await res.arrayBuffer()), mime: mime.split(';')[0] };
   }
 
   /**
@@ -167,10 +201,11 @@ export class SlackConnector implements Connector {
     this.emitter.emit('chat', { ...chat });
   }
 
-  async sendMessage(chatId: string, text: string): Promise<Message> {
+  async sendMessage(chatId: string, text: string, opts: { threadId?: string } = {}): Promise<Message> {
     const channel = this.nativeId(chatId);
     const encoded = encodeMentions(text, await this.listPeople().catch(() => []));
-    const res = await this.web.chat.postMessage({ channel, text: encoded, link_names: true });
+    const thread_ts = opts.threadId?.slice(opts.threadId.lastIndexOf('/') + 1);
+    const res = await this.web.chat.postMessage({ channel, text: encoded, link_names: true, ...(thread_ts ? { thread_ts } : {}) });
     const sent = (res.message ?? { ts: res.ts!, user: this.me, text: encoded }) as SlackMessage;
     await this.resolveNames(mentionedUsers(sent.text));
     const msg = mapSlackMessage(this.account.id, channel, { ...sent, user: sent.user ?? this.me }, this.me, this.nameOf);
@@ -197,6 +232,8 @@ export class SlackConnector implements Connector {
         const name = u.profile?.display_name || u.profile?.real_name || u.real_name || u.name;
         people.push({ id: u.id, handle: u.name, name, ...(u.is_bot || u.id === 'USLACKBOT' ? { bot: true } : {}) });
         this.names.set(u.id, name);
+        const pic = u.profile?.image_72 ?? u.profile?.image_48;
+        if (pic) this.avatars.set(u.id, pic);
       }
       cursor = page.response_metadata?.next_cursor || undefined;
     } while (cursor);
@@ -241,7 +278,7 @@ export class SlackConnector implements Connector {
 
     if (event.subtype === 'message_changed' && event.message) {
       const m = event.message;
-      await this.resolveNames([...(m.user ? [m.user] : []), ...mentionedUsers(m.text)]);
+      await this.resolveNames(usersIn(m));
       this.emitter.emit('messageUpdated', mapSlackMessage(this.account.id, channel, m, this.me, this.nameOf));
       return;
     }
@@ -254,7 +291,7 @@ export class SlackConnector implements Connector {
 
     if (!this.chats.has(chatId)) await this.learnChat(channel);
     const m = event as SlackMessage;
-    await this.resolveNames([...(m.user ? [m.user] : []), ...mentionedUsers(m.text)]);
+    await this.resolveNames(usersIn(m));
     const msg = mapSlackMessage(this.account.id, channel, m, this.me, this.nameOf);
     const chat = this.chats.get(chatId);
     if (chat && !msg.outgoing) chat.unread += 1;
@@ -282,7 +319,7 @@ export class SlackConnector implements Connector {
     this.emitter.emit('chat', { ...chat });
   }
 
-  private nameOf = (userId: string) => this.names.get(userId);
+  private nameOf = (id: string) => this.names.get(id) ?? this.chats.get(`${this.account.id}/${id}`)?.title;
 
   private async resolveNames(ids: string[]) {
     for (const id of new Set(ids)) {
@@ -291,6 +328,8 @@ export class SlackConnector implements Connector {
         const { user } = await this.web.users.info({ user: id });
         const p = user?.profile;
         this.names.set(id, p?.display_name || p?.real_name || user?.real_name || user?.name || id);
+        const pic = p?.image_72 ?? p?.image_48;
+        if (pic) this.avatars.set(id, pic);
       } catch {
         this.names.set(id, id);
       }

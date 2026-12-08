@@ -21,7 +21,7 @@ function mentionAt(text: string, caret: number) {
   return m ? { start: caret - m[2].length - 1, query: m[2].toLowerCase() } : undefined;
 }
 
-export function Composer({ chatId, autoFocus }: { chatId: string; autoFocus?: boolean }) {
+export function Composer({ chatId, threadId, autoFocus }: { chatId: string; threadId?: string; autoFocus?: boolean }) {
   const [text, setText] = useState('');
   const [caret, setCaret] = useState(0);
   const [sending, setSending] = useState(false);
@@ -71,7 +71,7 @@ export function Composer({ chatId, autoFocus }: { chatId: string; autoFocus?: bo
     setSending(true);
     setError(undefined);
     try {
-      await api.send(chatId, value);
+      await api.send(chatId, value, threadId);
       setText('');
       setCaret(0);
     } catch (e) {
@@ -137,7 +137,7 @@ export function Composer({ chatId, autoFocus }: { chatId: string; autoFocus?: bo
           }
         }}
         rows={2}
-        placeholder="Responder… (Enter envia, Shift+Enter quebra linha, @ menciona)"
+        placeholder={`${threadId ? "Responder na thread" : "Responder"}… (Enter envia, Shift+Enter quebra linha, @ menciona)`}
         className="w-full resize-none rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-sm placeholder:text-zinc-500 focus:border-sky-500 focus:outline-none"
       />
     </div>

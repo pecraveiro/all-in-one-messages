@@ -38,6 +38,8 @@ export interface Chat {
   unread: number;
   /** Epoch millis of the latest message, 0 if none. */
   lastMessageAt: number;
+  /** Network id whose profile picture represents the chat (a DM's person, a group's photo). */
+  avatarId?: string;
 }
 
 export interface Attachment {
@@ -86,6 +88,12 @@ export interface Message {
   editedAt?: number;
   /** Formatted version of `text`, when the message has any formatting. */
   rich?: Span[];
+  /** Network id of the author, for their profile picture. */
+  authorId?: string;
+  /** On a thread reply: global id of the message that started the thread. */
+  threadId?: string;
+  /** On a message that started a thread: how many replies it has. */
+  replyCount?: number;
 }
 
 /** A message joined with the chat it belongs to, as shown in columns. */

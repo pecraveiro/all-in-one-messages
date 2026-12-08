@@ -42,6 +42,7 @@ export interface TgMessageLike {
   chatId?: BigIntLike;
   message?: string;
   entities?: TgEntityRange[] | null;
+  senderId?: BigIntLike | null;
   date: number;
   editDate?: number | null;
   editHide?: boolean | null;
@@ -74,6 +75,7 @@ export function mapDialog(accountId: string, d: TgDialogLike): Chat {
     type: dialogType(d),
     unread: d.unreadCount ?? 0,
     lastMessageAt: (d.date ?? 0) * 1000,
+    avatarId: String(d.id),
   };
 }
 
@@ -150,5 +152,6 @@ export function mapMessage(accountId: string, m: TgMessageLike, chatNativeId = S
     outgoing: Boolean(m.out),
     ...(m.editDate && !m.editHide ? { editedAt: m.editDate * 1000 } : {}),
     ...withRich(mapEntities(m.message ?? '', m.entities)),
+    ...(m.senderId ? { authorId: String(m.senderId) } : {}),
   };
 }

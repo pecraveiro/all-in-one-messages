@@ -37,6 +37,7 @@ describe('telegram mapping', () => {
       type: 'dm',
       unread: 2,
       lastMessageAt: 1_700_000_000_000,
+      avatarId: '42',
     });
     expect(mapDialog(ACC, { ...base, id: -100, title: 'Guilda', isUser: false, isGroup: true, isChannel: true }).type).toBe('group');
     expect(mapDialog(ACC, { ...base, id: -200, title: 'News', isUser: false, isGroup: false, isChannel: true }).type).toBe('channel');

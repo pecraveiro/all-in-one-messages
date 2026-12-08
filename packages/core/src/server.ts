@@ -18,6 +18,9 @@ const SAFE_INLINE = /^(image\/(jpeg|png|gif|webp)|audio\/(ogg|mpeg|mp4|webm|aac)
 /** Files above this size are not proxied (they would be buffered in memory). */
 const MAX_MEDIA_BYTES = 200 * 1024 * 1024;
 
+/** Profile pictures (and the lack of one) are re-checked once a day. */
+const AVATAR_TTL = 24 * 60 * 60 * 1000;
+
 export interface ServerOptions {
   /** Where downloaded media is cached. Omit to disable the cache. */
   mediaDir?: string;
@@ -77,10 +80,59 @@ export async function createServer(hub: Hub, store: Store, opts: ServerOptions =
     req.query.before ? hub.loadOlder(req.params.id, Number(req.query.before)) : hub.loadLatest(req.params.id),
   );
 
-  app.post<{ Params: { id: string }; Body: { text?: string } }>('/api/chats/:id/messages', async (req, reply) => {
+  app.post<{ Params: { id: string }; Body: { text?: string; threadId?: string } }>('/api/chats/:id/messages', async (req, reply) => {
     const text = req.body?.text?.trim();
     if (!text) return reply.code(400).send({ error: 'text is required' });
-    return hub.send(req.params.id, text);
+    const threadId = req.body?.threadId;
+    if (threadId !== undefined && (typeof threadId !== 'string' || !threadId.startsWith(req.params.id + '/'))) {
+      return reply.code(400).send({ error: 'threadId must be a message of this chat' });
+    }
+    return hub.send(req.params.id, text, threadId);
+  });
+
+  app.get<{ Params: { id: string } }>('/api/messages/:id/thread', async (req) => hub.thread(req.params.id));
+
+  app.get<{ Params: { accountId: string; id: string } }>('/api/avatars/:accountId/:id', async (req, reply) => {
+    const { accountId, id } = req.params;
+    const dir = opts.mediaDir ? join(opts.mediaDir, 'avatars') : undefined;
+    const key = createHash('sha1').update(`${accountId}/${id}`).digest('hex');
+    const path = dir && join(dir, key);
+    let file: { data: Buffer; mime: string } | undefined;
+    let known = false;
+    if (path) {
+      try {
+        const meta = JSON.parse(await readFile(path + '.json', 'utf8')) as { mime?: string; at: number };
+        if (Date.now() - meta.at < AVATAR_TTL) {
+          known = true;
+          if (meta.mime) file = { mime: meta.mime, data: await readFile(path) };
+        }
+      } catch {
+        // Not cached yet.
+      }
+    }
+    if (!known) {
+      try {
+        file = await hub.avatar(accountId, id);
+      } catch (e) {
+        // Not cached: a failure (network, rate limit) is not "has no picture".
+        req.log.warn({ err: e, accountId }, 'avatar download failed');
+        return reply.code(502).header('cache-control', 'no-store').send({ error: String((e as Error)?.message ?? e) });
+      }
+      if (file && !/^image\/(jpeg|png|gif|webp)$/.test(file.mime)) file = undefined;
+      if (path) {
+        // Remember misses too, so people without a picture are not asked for again and again.
+        await mkdir(dir!, { recursive: true });
+        if (file) await writeFile(path, file.data, { mode: 0o600 });
+        await writeFile(path + '.json', JSON.stringify({ mime: file?.mime, at: Date.now() }), { mode: 0o600 });
+      }
+    }
+    if (!file) return reply.code(404).header('cache-control', 'private, max-age=3600').send({ error: 'no avatar' });
+    return reply
+      .header('content-type', file.mime)
+      .header('content-security-policy', "default-src 'none'; sandbox")
+      .header('cache-control', 'private, max-age=86400')
+      .header('x-content-type-options', 'nosniff')
+      .send(file.data);
   });
 
   app.post<{ Params: { id: string } }>('/api/chats/:id/read', async (req) => {

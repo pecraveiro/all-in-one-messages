@@ -29,8 +29,9 @@ export const api = {
     http<FeedItem[]>('/api/feed' + qs({ ...filter, before, limit: 50 })),
   messages: (chatId: string, before?: number) =>
     http<FeedItem[]>(`/api/chats/${encodeURIComponent(chatId)}/messages` + qs({ before })),
-  send: (chatId: string, text: string) =>
-    http<FeedItem>(`/api/chats/${encodeURIComponent(chatId)}/messages`, { method: 'POST', body: JSON.stringify({ text }) }),
+  send: (chatId: string, text: string, threadId?: string) =>
+    http<FeedItem>(`/api/chats/${encodeURIComponent(chatId)}/messages`, { method: 'POST', body: JSON.stringify({ text, threadId }) }),
+  thread: (messageId: string) => http<FeedItem[]>(`/api/messages/${encodeURIComponent(messageId)}/thread`),
   markRead: (chatId: string) => http<{ ok: true }>(`/api/chats/${encodeURIComponent(chatId)}/read`, { method: 'POST' }),
   columns: () => http<Column[]>('/api/columns'),
   saveColumns: (cols: Column[]) => http<Column[]>('/api/columns', { method: 'PUT', body: JSON.stringify(cols) }),

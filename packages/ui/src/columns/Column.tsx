@@ -4,12 +4,13 @@ import { useLiveEvent } from '../live';
 import { Composer } from '../thread/Composer';
 import { MessageCard, NetworkDot, timeLabel } from './MessageCard';
 import { NetworkIcon } from '../icons';
+import { Avatar } from '../Avatar';
 
 interface Props {
   column: ColumnModel;
   /** Bumped when an account finishes syncing, so columns refetch. */
   reloadKey: number;
-  onOpenChat: (chatId: string) => void;
+  onOpenChat: (chatId: string, threadId?: string) => void;
   onMove: (dir: -1 | 1) => void;
   onRemove: () => void;
 }
@@ -43,7 +44,7 @@ function IconButton({ label, onClick, children }: { label: string; onClick: () =
   );
 }
 
-function FeedBody({ column, reloadKey, onOpenChat }: { column: ColumnModel; reloadKey: number; onOpenChat: (id: string) => void }) {
+function FeedBody({ column, reloadKey, onOpenChat }: { column: ColumnModel; reloadKey: number; onOpenChat: (id: string, threadId?: string) => void }) {
   const [items, setItems] = useState<FeedItem[]>([]);
   const [done, setDone] = useState(false);
   const [error, setError] = useState<string>();
@@ -83,7 +84,7 @@ function FeedBody({ column, reloadKey, onOpenChat }: { column: ColumnModel; relo
         {error && <p className="p-3 text-sm text-red-400">{error}</p>}
         {!error && items.length === 0 && <p className="p-6 text-center text-sm text-zinc-500">Nenhuma mensagem ainda.</p>}
         {items.map((m) => (
-          <MessageCard key={m.id} item={m} showChat={!isChat} onOpen={() => onOpenChat(m.chatId)} />
+          <MessageCard key={m.id} item={m} showChat={!isChat} onOpen={() => onOpenChat(m.chatId, m.threadId ?? (m.replyCount ? m.id : undefined))} />
         ))}
         {items.length >= 50 && !done && (
           <button onClick={loadMore} className="w-full py-3 text-xs text-zinc-400 hover:text-zinc-100">
@@ -96,7 +97,7 @@ function FeedBody({ column, reloadKey, onOpenChat }: { column: ColumnModel; relo
   );
 }
 
-function UnreadBody({ column, reloadKey, onOpenChat }: { column: ColumnModel; reloadKey: number; onOpenChat: (id: string) => void }) {
+function UnreadBody({ column, reloadKey, onOpenChat }: { column: ColumnModel; reloadKey: number; onOpenChat: (id: string, threadId?: string) => void }) {
   const [chats, setChats] = useState<Chat[]>([]);
   const filterKey = JSON.stringify(column.filter);
 
@@ -131,7 +132,12 @@ function UnreadBody({ column, reloadKey, onOpenChat }: { column: ColumnModel; re
           onClick={() => onOpenChat(c.id)}
           className="flex w-full items-center gap-2 border-b border-zinc-800 px-3 py-3 text-left hover:bg-zinc-900"
         >
-          <NetworkDot network={c.network} />
+          <span className="relative">
+            <Avatar accountId={c.accountId} id={c.avatarId} name={c.title} size={30} />
+            <span className="absolute -bottom-1 -right-1 rounded-full bg-zinc-950 p-px">
+              <NetworkDot network={c.network} />
+            </span>
+          </span>
           <span className="truncate text-sm font-medium">{c.title}</span>
           <span className="ml-auto shrink-0 text-xs text-zinc-500">{timeLabel(c.lastMessageAt)}</span>
           <span className="shrink-0 rounded-full bg-sky-500 px-2 py-0.5 text-xs font-semibold text-white tabular-nums">{c.unread}</span>

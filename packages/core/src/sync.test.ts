@@ -41,6 +41,12 @@ class FakeConnector implements Connector {
     this.downloads++;
     return this.media;
   }
+  avatarCalls = 0;
+  avatarFile?: MediaFile = { data: Buffer.from('face'), mime: 'image/jpeg' };
+  async getAvatar() {
+    this.avatarCalls++;
+    return this.avatarFile;
+  }
 }
 
 const msg = (id: string, text: string, attachments: Message['attachments'] = []): Message => ({
@@ -123,6 +129,27 @@ describe('live sync: reads, edits, deletes', () => {
   });
 });
 
+describe('threads', () => {
+  it('keeps replies out of the conversation, counts them and serves the thread', async () => {
+    const store = new Store();
+    const hub = new Hub(store);
+    const fake = new FakeConnector();
+    await hub.add(fake);
+    const events: ServerEvent[] = [];
+    hub.subscribe((e) => events.push(e));
+
+    fake.emitter.emit('message', { ...msg('5', 'resposta'), threadId: 'fake:1/c/1' });
+    fake.emitter.emit('message', { ...msg('5', 'resposta'), threadId: 'fake:1/c/1' }); // echo: counted once
+    expect(store.feedItem('fake:1/c/1')!.replyCount).toBe(1);
+    expect(events).toContainEqual({ type: 'message-updated', item: store.feedItem('fake:1/c/1') });
+
+    expect((await hub.loadLatest('fake:1/c')).map((m) => m.id)).not.toContain('fake:1/c/5');
+    expect(store.feed({ chatId: 'fake:1/c' }).map((m) => m.id)).toContain('fake:1/c/5'); // columns still see it
+    expect((await hub.thread('fake:1/c/1')).map((m) => m.text)).toEqual(['oi', 'resposta']);
+    store.close();
+  });
+});
+
 describe('store migration', () => {
   it('adds edited_at to a database created before it existed', () => {
     const file = join(mkdtempSync(join(tmpdir(), 'allinone-db-')), 'old.db');
@@ -137,6 +164,40 @@ describe('store migration', () => {
     expect(store.updateMessage({ ...msg('1', 'b'), editedAt: 7 })).toBe(true);
     expect(store.feedItem('fake:1/c/1')).toMatchObject({ text: 'b', editedAt: 7 });
     store.close();
+  });
+});
+
+describe('GET /api/avatars/:accountId/:id', () => {
+  const setup = async () => {
+    const store = new Store();
+    const hub = new Hub(store);
+    const fake = new FakeConnector();
+    await hub.add(fake);
+    const app = await createServer(hub, store, { mediaDir: mkdtempSync(join(tmpdir(), 'allinone-av-')) });
+    const get = (id: string) => app.inject({ method: 'GET', url: `/api/avatars/fake%3A1/${id}` });
+    return { fake, app, get };
+  };
+
+  it('serves and caches pictures, and remembers people without one', async () => {
+    const { fake, app, get } = await setup();
+    const res = await get('U1');
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-type']).toBe('image/jpeg');
+    await get('U1');
+    expect(fake.avatarCalls).toBe(1);
+
+    fake.avatarFile = undefined;
+    expect((await get('U2')).statusCode).toBe(404);
+    expect((await get('U2')).statusCode).toBe(404);
+    expect(fake.avatarCalls).toBe(2);
+    await app.close();
+  });
+
+  it('refuses non-image pictures', async () => {
+    const { fake, app, get } = await setup();
+    fake.avatarFile = { data: Buffer.from('<svg onload=alert(1)>'), mime: 'image/svg+xml' };
+    expect((await get('U3')).statusCode).toBe(404);
+    await app.close();
   });
 });
 

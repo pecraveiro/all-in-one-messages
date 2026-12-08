@@ -33,7 +33,8 @@ export interface Connector {
   listChats(): Promise<Chat[]>;
   /** Messages older than `before` (epoch millis), newest first. */
   getMessages(chatId: string, opts?: { before?: number; limit?: number }): Promise<Message[]>;
-  sendMessage(chatId: string, text: string): Promise<Message>;
+  /** Sends text; with threadId (a message's global id) the reply goes into that thread. */
+  sendMessage(chatId: string, text: string, opts?: { threadId?: string }): Promise<Message>;
   markRead(chatId: string): Promise<void>;
   /** Answers the current login prompt (phone, code or password). */
   submitLogin?(value: string): void;
@@ -41,6 +42,10 @@ export interface Connector {
   downloadMedia?(messageId: string, attachment?: Attachment): Promise<MediaFile | undefined>;
   /** Abandons the current login and starts over from the first step (e.g. wrong phone). */
   restartLogin?(): void;
+  /** A thread's first message and all its replies (global id of the first message). */
+  getReplies?(messageId: string): Promise<Message[]>;
+  /** Profile picture of a person or chat, by network id. */
+  getAvatar?(id: string): Promise<MediaFile | undefined>;
   /** People that can be @mentioned, for autocomplete. */
   listPeople?(): Promise<Person[]>;
   on<E extends keyof ConnectorEvents>(event: E, listener: ConnectorEvents[E]): void;

@@ -81,6 +81,31 @@ describe('slack mapping', () => {
     ]);
   });
 
+  it('shows forwarded messages as a quote headed by author and channel', () => {
+    const m = mapSlackMessage('slack:main', 'D1', {
+      user: 'ME',
+      text: '',
+      ts: '1.0',
+      attachments: [
+        { is_share: true, author_name: 'warehouse-agent', channel_name: 'dev-team', text: 'Há _61 SKUs_ <@U1>', fallback: 'x' },
+      ],
+    }, 'ME', nameOf);
+    expect(m.text).toBe('↪ warehouse-agent em #dev-team\nHá 61 SKUs @Ana');
+    expect(m.rich).toEqual([
+      { text: '↪ warehouse-agent', b: true, quote: true },
+      { text: ' em #dev-team\nHá ', quote: true },
+      { text: '61 SKUs', i: true, quote: true },
+      { text: ' ', quote: true },
+      { text: '@Ana', mention: true, quote: true },
+    ]);
+    // A bot card with title and fields, below the message's own text.
+    const card = mapSlackMessage('slack:main', 'C1', {
+      bot_profile: { name: 'CI' }, text: 'Deploy', ts: '2.0',
+      attachments: [{ title: 'Build #7', title_link: 'https://ci.dev/7', fields: [{ title: 'Status', value: 'ok' }] }],
+    }, 'ME', nameOf);
+    expect(card.text).toBe('Deploy\nBuild #7\nStatus: ok');
+  });
+
   it('encodes typed @names as real mentions', () => {
     const people = [
       { id: 'B1', handle: 'warehouseagent', name: 'warehouse-agent' },
@@ -215,6 +240,47 @@ describe('SlackConnector', () => {
     await c.markRead('slack:main/C1');
     await c.markRead('slack:main/C1');
     expect(web.conversations.mark).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps replies in their thread, fetches threads and replies into them', async () => {
+    const { c, web, seen } = fakeSlack();
+    await c.connect();
+    await c.listChats();
+    const msgs = await c.getMessages('slack:main/C1');
+    const parent = msgs.find((m) => m.text === 'nova')!;
+    const reply = msgs.find((m) => m.text === 'resposta na thread')!;
+    expect(parent).toMatchObject({ replyCount: 1, authorId: 'U1' });
+    expect(parent.threadId).toBeUndefined();
+    expect(reply.threadId).toBe('slack:main/C1/300.0');
+
+    const thread = await c.getReplies('slack:main/C1/300.0');
+    expect(thread.map((m) => m.text)).toEqual(['nova', 'resposta na thread']);
+
+    await c.sendMessage('slack:main/C1', 'ok', { threadId: 'slack:main/C1/300.0' });
+    expect(web.chat.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ thread_ts: '300.0' }));
+
+    // "Also send to channel" replies show in the channel too.
+    await c.onEvent({ type: 'message', subtype: 'thread_broadcast', channel: 'C1', user: 'U2', text: 'x', ts: '320.0', thread_ts: '300.0' });
+    await c.onEvent({ type: 'message', channel: 'C1', user: 'U2', text: 'y', ts: '330.0', thread_ts: '300.0' });
+    expect(seen.messages.map((m) => [m.text, m.threadId])).toEqual([
+      ['x', undefined],
+      ['y', 'slack:main/C1/300.0'],
+    ]);
+  });
+
+  it('downloads profile pictures only from Slack\'s image hosts', async () => {
+    const { c, web } = fakeSlack();
+    web.users.info.mockResolvedValueOnce({ user: { name: 'ana', profile: { image_72: 'https://avatars.slack-edge.com/a.png' } } } as never);
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('png', { headers: { 'content-type': 'image/png' } }));
+    expect(await c.getAvatar('U1')).toMatchObject({ mime: 'image/png' });
+    expect(fetchSpy.mock.calls[0][0]).toBe('https://avatars.slack-edge.com/a.png');
+    expect(fetchSpy.mock.calls[0][1]).toBeUndefined(); // no token
+
+    web.users.info.mockResolvedValueOnce({ user: { name: 'bia', profile: { image_72: 'https://evil.example/b.png' } } } as never);
+    expect(await c.getAvatar('U2')).toBeUndefined();
+    expect(await c.getAvatar('../etc')).toBeUndefined();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    fetchSpy.mockRestore();
   });
 
   it('reports a bad token as an account error', async () => {

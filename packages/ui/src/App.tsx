@@ -46,7 +46,7 @@ const PRESETS: { label: string; make: () => Omit<ColumnModel, 'id'> }[] = [
 export function App() {
   const [columns, setColumns] = useState<ColumnModel[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
-  const [openChat, setOpenChat] = useState<string>();
+  const [openChat, setOpenChat] = useState<{ chatId: string; threadId?: string }>();
   const [menuOpen, setMenuOpen] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [loginFor, setLoginFor] = useState<string>();
@@ -99,6 +99,8 @@ export function App() {
     [next[index], next[target]] = [next[target], next[index]];
     save(next);
   };
+
+  const closeChat = useCallback(() => setOpenChat(undefined), []);
 
   const pin = (chat: Chat) => addColumn({ kind: 'chat', title: chat.title, filter: { chatId: chat.id } });
 
@@ -176,7 +178,7 @@ export function App() {
             key={c.id}
             column={c}
             reloadKey={reloadKey}
-            onOpenChat={setOpenChat}
+            onOpenChat={(chatId, threadId) => setOpenChat({ chatId, threadId })}
             onMove={(dir) => move(i, dir)}
             onRemove={() => save(columns.filter((x) => x.id !== c.id))}
           />
@@ -201,7 +203,15 @@ export function App() {
         />
       )}
 
-      {openChat && <ThreadPanel chatId={openChat} onClose={() => setOpenChat(undefined)} onPin={pin} />}
+      {openChat && (
+        <ThreadPanel
+          chatId={openChat.chatId}
+          threadId={openChat.threadId}
+          onThread={(threadId) => setOpenChat((o) => o && { ...o, threadId })}
+          onClose={closeChat}
+          onPin={pin}
+        />
+      )}
     </div>
   );
 }

@@ -45,9 +45,10 @@ export class Hub {
       if (deleted.length) this.emit({ type: 'messages-deleted', ids: deleted });
     });
     connector.on('message', (msg) => {
-      this.store.insertMessage(msg);
+      const isNew = this.store.insertMessage(msg);
       const item = this.store.feedItem(msg.id);
       if (item) this.emit({ type: 'message', item });
+      if (isNew && msg.threadId) this.bumpThread(msg.threadId);
     });
 
     await connector.connect();
@@ -131,15 +132,15 @@ export class Hub {
       clearTimeout(timer);
     }
     remote.catch(() => {});
-    return this.store.feed({ chatId }, { limit });
+    return this.store.feed({ chatId }, { limit, topLevel: true });
   }
 
   async loadOlder(chatId: string, before: number, limit = 50) {
-    const local = this.store.feed({ chatId }, { before, limit });
+    const local = this.store.feed({ chatId }, { before, limit, topLevel: true });
     if (local.length >= limit) return local;
     const remote = await this.connectorFor(chatId).getMessages(chatId, { before, limit });
     for (const m of remote) this.store.insertMessage(m);
-    return this.store.feed({ chatId }, { before, limit });
+    return this.store.feed({ chatId }, { before, limit, topLevel: true });
   }
 
   async downloadMedia(messageId: string) {
@@ -150,14 +151,38 @@ export class Hub {
     return connector.downloadMedia(messageId, item.attachments[0]);
   }
 
-  async send(chatId: string, text: string) {
+  async send(chatId: string, text: string, threadId?: string) {
     // Some connectors also echo the sent message as a 'message' event; storage
     // is idempotent and the UI dedupes by id, so storing it here too is safe.
-    const msg = await this.connectorFor(chatId).sendMessage(chatId, text);
-    this.store.insertMessage(msg);
+    const msg = await this.connectorFor(chatId).sendMessage(chatId, text, threadId ? { threadId } : undefined);
+    const isNew = this.store.insertMessage(msg);
     const item = this.store.feedItem(msg.id);
     if (item) this.emit({ type: 'message', item });
+    if (isNew && msg.threadId) this.bumpThread(msg.threadId);
     return item ?? msg;
+  }
+
+  private bumpThread(parentId: string) {
+    const parent = this.store.bumpReplyCount(parentId);
+    if (parent) this.emit({ type: 'message-updated', item: parent });
+  }
+
+  /** A thread, refreshed from the network (falls back to what is stored). */
+  async thread(parentId: string) {
+    const chatId = parentId.slice(0, parentId.lastIndexOf('/'));
+    const connector = this.connectorFor(chatId);
+    if (connector.getReplies) {
+      try {
+        for (const m of await connector.getReplies(parentId)) this.store.insertMessage(m);
+      } catch (e) {
+        console.error(`thread ${parentId} failed`, e);
+      }
+    }
+    return this.store.thread(parentId);
+  }
+
+  async avatar(accountId: string, id: string) {
+    return this.connectors.get(accountId)?.getAvatar?.(id);
   }
 
   async people(accountId: string) {

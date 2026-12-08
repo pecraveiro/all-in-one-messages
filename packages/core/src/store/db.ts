@@ -9,7 +9,8 @@ CREATE TABLE IF NOT EXISTS chats (
   title TEXT NOT NULL,
   type TEXT NOT NULL,
   unread INTEGER NOT NULL DEFAULT 0,
-  last_message_at INTEGER NOT NULL DEFAULT 0
+  last_message_at INTEGER NOT NULL DEFAULT 0,
+  avatar_id TEXT
 );
 CREATE TABLE IF NOT EXISTS messages (
   id TEXT PRIMARY KEY,
@@ -22,7 +23,10 @@ CREATE TABLE IF NOT EXISTS messages (
   ts INTEGER NOT NULL,
   outgoing INTEGER NOT NULL DEFAULT 0,
   edited_at INTEGER,
-  rich TEXT
+  rich TEXT,
+  author_id TEXT,
+  thread_id TEXT,
+  reply_count INTEGER
 );
 CREATE INDEX IF NOT EXISTS messages_ts ON messages(ts DESC);
 CREATE INDEX IF NOT EXISTS messages_chat_ts ON messages(chat_id, ts DESC);
@@ -49,6 +53,7 @@ const toChat = (r: Row): Chat => ({
   type: r.type as Chat['type'],
   unread: Number(r.unread),
   lastMessageAt: Number(r.last_message_at),
+  ...(r.avatar_id ? { avatarId: r.avatar_id as string } : {}),
 });
 
 const richJson = (m: Message) => (m.rich?.length ? JSON.stringify(m.rich) : null);
@@ -65,6 +70,9 @@ const toFeedItem = (r: Row): FeedItem => ({
   outgoing: Boolean(r.outgoing),
   ...(r.edited_at ? { editedAt: Number(r.edited_at) } : {}),
   ...(r.rich ? { rich: JSON.parse(r.rich as string) } : {}),
+  ...(r.author_id ? { authorId: r.author_id as string } : {}),
+  ...(r.thread_id ? { threadId: r.thread_id as string } : {}),
+  ...(r.reply_count ? { replyCount: Number(r.reply_count) } : {}),
   chatTitle: (r.chat_title as string) ?? '',
   chatType: (r.chat_type as FeedItem['chatType']) ?? 'dm',
 });
@@ -84,33 +92,67 @@ export class Store {
     const cols = (this.db.prepare('PRAGMA table_info(messages)').all() as Row[]).map((r) => r.name);
     if (!cols.includes('edited_at')) this.db.exec('ALTER TABLE messages ADD COLUMN edited_at INTEGER');
     if (!cols.includes('rich')) this.db.exec('ALTER TABLE messages ADD COLUMN rich TEXT');
+    for (const col of ['author_id TEXT', 'thread_id TEXT', 'reply_count INTEGER']) {
+      if (!cols.includes(col.split(' ')[0])) this.db.exec(`ALTER TABLE messages ADD COLUMN ${col}`);
+    }
+    const chatCols = (this.db.prepare('PRAGMA table_info(chats)').all() as Row[]).map((r) => r.name);
+    if (!chatCols.includes('avatar_id')) this.db.exec('ALTER TABLE chats ADD COLUMN avatar_id TEXT');
+    this.db.exec('CREATE INDEX IF NOT EXISTS messages_thread ON messages(thread_id, ts)');
   }
 
   upsertChat(c: Chat) {
     this.db
       .prepare(
-        `INSERT INTO chats (id, account_id, network, title, type, unread, last_message_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO chats (id, account_id, network, title, type, unread, last_message_at, avatar_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET title = excluded.title, type = excluded.type,
-           unread = excluded.unread, last_message_at = MAX(last_message_at, excluded.last_message_at)`,
+           unread = excluded.unread, last_message_at = MAX(last_message_at, excluded.last_message_at),
+           avatar_id = COALESCE(excluded.avatar_id, avatar_id)`,
       )
-      .run(c.id, c.accountId, c.network, c.title, c.type, c.unread, c.lastMessageAt);
+      .run(c.id, c.accountId, c.network, c.title, c.type, c.unread, c.lastMessageAt, c.avatarId ?? null);
   }
 
-  /** Stores a message; a fresh copy from the network refreshes the stored one (text, author, files). */
-  insertMessage(m: Message) {
+  /**
+   * Stores a message; a fresh copy from the network refreshes the stored one
+   * (text, author, files). Returns true if it was not stored before.
+   */
+  insertMessage(m: Message): boolean {
+    const isNew = !this.db.prepare('SELECT 1 FROM messages WHERE id = ?').get(m.id);
     this.db
       .prepare(
-        `INSERT INTO messages (id, chat_id, account_id, network, author, text, attachments, ts, outgoing, edited_at, rich)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO messages (id, chat_id, account_id, network, author, text, attachments, ts, outgoing, edited_at, rich,
+           author_id, thread_id, reply_count)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            author = excluded.author, text = excluded.text, attachments = excluded.attachments, rich = excluded.rich,
-           edited_at = COALESCE(excluded.edited_at, messages.edited_at)`,
+           edited_at = COALESCE(excluded.edited_at, messages.edited_at),
+           author_id = COALESCE(excluded.author_id, messages.author_id),
+           thread_id = COALESCE(excluded.thread_id, messages.thread_id),
+           reply_count = COALESCE(excluded.reply_count, messages.reply_count)`,
       )
       .run(
         m.id, m.chatId, m.accountId, m.network, m.author, m.text, JSON.stringify(m.attachments), m.ts,
-        m.outgoing ? 1 : 0, m.editedAt ?? null, richJson(m),
+        m.outgoing ? 1 : 0, m.editedAt ?? null, richJson(m), m.authorId ?? null, m.threadId ?? null, m.replyCount ?? null,
       );
+    return isNew;
+  }
+
+  /** One more reply on a thread's first message; returns it updated. */
+  bumpReplyCount(parentId: string): FeedItem | undefined {
+    const res = this.db.prepare('UPDATE messages SET reply_count = COALESCE(reply_count, 0) + 1 WHERE id = ?').run(parentId);
+    return Number(res.changes) > 0 ? this.feedItem(parentId) : undefined;
+  }
+
+  /** A thread: its first message and the replies, oldest first. */
+  thread(parentId: string): FeedItem[] {
+    const rows = this.db
+      .prepare(
+        `SELECT m.*, c.title AS chat_title, c.type AS chat_type
+         FROM messages m LEFT JOIN chats c ON c.id = m.chat_id
+         WHERE m.id = ? OR m.thread_id = ? ORDER BY m.ts ASC`,
+      )
+      .all(parentId, parentId) as Row[];
+    return rows.map(toFeedItem);
   }
 
   /** Applies an edit to a stored message; returns false if it is not stored. */
@@ -170,13 +212,15 @@ export class Store {
   }
 
   /** Newest-first messages joined with their chat, matching a column filter. */
-  feed(filter: ColumnFilter = {}, opts: { before?: number; limit?: number } = {}): FeedItem[] {
+  feed(filter: ColumnFilter = {}, opts: { before?: number; limit?: number; topLevel?: boolean } = {}): FeedItem[] {
     const where: string[] = [];
     const args: (string | number)[] = [];
     if (filter.network) (where.push('m.network = ?'), args.push(filter.network));
     if (filter.chatType) (where.push('c.type = ?'), args.push(filter.chatType));
     if (filter.chatId) (where.push('m.chat_id = ?'), args.push(filter.chatId));
     if (opts.before !== undefined) (where.push('m.ts < ?'), args.push(opts.before));
+    // A conversation view shows thread replies inside their thread, not inline.
+    if (opts.topLevel) where.push('m.thread_id IS NULL');
     const sql = `SELECT m.*, c.title AS chat_title, c.type AS chat_type
       FROM messages m LEFT JOIN chats c ON c.id = m.chat_id
       ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
