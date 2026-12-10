@@ -69,7 +69,7 @@ export async function createServer(hub: Hub, store: Store, opts: ServerOptions =
   });
 
   app.get<{ Querystring: Record<string, string | undefined> }>('/api/chats', async (req) =>
-    store.listChats({ ...filterFromQuery(req.query), unreadOnly: req.query.unread === '1' }),
+    store.listChats({ ...filterFromQuery(req.query), unreadOnly: req.query.unread === '1', preview: req.query.preview === '1' }),
   );
 
   app.get<{ Querystring: Record<string, string | undefined> }>('/api/feed', async (req) =>

@@ -54,7 +54,20 @@ const toChat = (r: Row): Chat => ({
   unread: Number(r.unread),
   lastMessageAt: Number(r.last_message_at),
   ...(r.avatar_id ? { avatarId: r.avatar_id as string } : {}),
+  ...(r.p_author != null ? { preview: { author: r.p_author as string, text: previewText(r), outgoing: Boolean(r.p_out) } } : {}),
 });
+
+const ATTACHMENT_LABEL: Record<string, string> = {
+  image: '🖼️ Foto', video: '🎬 Vídeo', audio: '🎤 Áudio', sticker: 'Figurinha', file: '📎 Arquivo', other: '📎 Anexo',
+};
+
+/** A message's text for a one-line preview; a file-only message names its kind. */
+function previewText(r: Row): string {
+  const text = (r.p_text as string).replace(/\s+/g, ' ').trim().slice(0, 140);
+  if (text) return text;
+  const [att] = JSON.parse((r.p_att as string) || '[]') as { kind: string; name?: string }[];
+  return att ? (att.kind === 'file' && att.name ? `📎 ${att.name}` : ATTACHMENT_LABEL[att.kind] ?? '📎 Anexo') : '';
+}
 
 const richJson = (m: Message) => (m.rich?.length ? JSON.stringify(m.rich) : null);
 
@@ -201,13 +214,18 @@ export class Store {
     return r && toChat(r);
   }
 
-  listChats(filter: ColumnFilter & { unreadOnly?: boolean } = {}): Chat[] {
+  listChats(filter: ColumnFilter & { unreadOnly?: boolean; preview?: boolean } = {}): Chat[] {
     const where: string[] = [];
     const args: (string | number)[] = [];
-    if (filter.network) (where.push('network = ?'), args.push(filter.network));
-    if (filter.chatType) (where.push('type = ?'), args.push(filter.chatType));
-    if (filter.unreadOnly) where.push('unread > 0');
-    const sql = `SELECT * FROM chats ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY last_message_at DESC`;
+    if (filter.network) (where.push('c.network = ?'), args.push(filter.network));
+    if (filter.chatType) (where.push('c.type = ?'), args.push(filter.chatType));
+    if (filter.unreadOnly) where.push('c.unread > 0');
+    const preview = filter.preview
+      ? `, m.author AS p_author, m.text AS p_text, m.outgoing AS p_out, m.attachments AS p_att FROM chats c
+         LEFT JOIN messages m ON m.id = (
+           SELECT id FROM messages WHERE chat_id = c.id AND thread_id IS NULL ORDER BY ts DESC LIMIT 1)`
+      : ' FROM chats c';
+    const sql = `SELECT c.*${preview} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY c.last_message_at DESC`;
     return (this.db.prepare(sql).all(...args) as Row[]).map(toChat);
   }
 

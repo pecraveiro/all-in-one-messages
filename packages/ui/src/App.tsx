@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, NETWORKS, type Account, type Chat, type Column as ColumnModel, type ServerEvent } from './api';
+import { ChatList } from './ChatList';
 import { Column } from './columns/Column';
 import { useConnected, useLiveEvent } from './live';
 import { Logo, NetworkIcon } from './icons';
@@ -48,6 +49,7 @@ export function App() {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [openChat, setOpenChat] = useState<{ chatId: string; threadId?: string }>();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [listOpen, setListOpen] = useState(() => localStorage.getItem('allinone.chatlist') !== 'closed');
   const [reloadKey, setReloadKey] = useState(0);
   const [loginFor, setLoginFor] = useState<string>();
   const [dismissedLogin, setDismissedLogin] = useState<string>();
@@ -111,6 +113,22 @@ export function App() {
           <Logo size={38} />
         </div>
         <button
+          onClick={() =>
+            setListOpen((v) => {
+              localStorage.setItem('allinone.chatlist', v ? 'closed' : 'open');
+              return !v;
+            })
+          }
+          aria-label="Conversas"
+          title={listOpen ? 'Esconder conversas' : 'Mostrar conversas'}
+          className={`mb-2 flex size-10 items-center justify-center rounded-xl transition ${listOpen ? 'bg-zinc-700 text-white' : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700 hover:text-white'}`}
+        >
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M21 12a8 8 0 01-11.6 7.1L4 20.5l1.4-4.9A8 8 0 1121 12z" />
+            <path d="M8.5 10.5h7M8.5 14h4.5" />
+          </svg>
+        </button>
+        <button
           onClick={() => setMenuOpen((v) => !v)}
           aria-label="Adicionar coluna"
           title="Adicionar coluna"
@@ -160,7 +178,7 @@ export function App() {
       </nav>
 
       {menuOpen && (
-        <div className="absolute left-[76px] top-14 z-10 w-64 rounded-lg border border-zinc-700 bg-zinc-900 py-1 shadow-xl">
+        <div className="absolute left-[76px] top-[104px] z-10 w-64 rounded-lg border border-zinc-700 bg-zinc-900 py-1 shadow-xl">
           {PRESETS.map((p) => (
             <button key={p.label} onClick={() => addColumn(p.make())} className="block w-full px-3 py-2 text-left text-sm hover:bg-zinc-800">
               {p.label}
@@ -170,6 +188,18 @@ export function App() {
             Dica: abra uma conversa e use “Fixar como coluna”.
           </p>
         </div>
+      )}
+
+      {listOpen && (
+        <ChatList
+          accounts={accounts}
+          activeChatId={openChat?.chatId}
+          reloadKey={reloadKey}
+          onOpen={(chatId) => {
+            setMenuOpen(false);
+            setOpenChat({ chatId });
+          }}
+        />
       )}
 
       <main className="scroll-thin flex flex-1 overflow-x-auto">

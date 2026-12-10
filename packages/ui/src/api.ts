@@ -23,8 +23,11 @@ export const api = {
   restartLogin: (accountId: string) =>
     http<{ ok: true }>(`/api/accounts/${encodeURIComponent(accountId)}/login/restart`, { method: 'POST' }),
   people: (accountId: string) => http<Person[]>(`/api/accounts/${encodeURIComponent(accountId)}/people`),
-  chats: (filter: ColumnFilter & { unread?: boolean } = {}) =>
-    http<Chat[]>('/api/chats' + qs({ network: filter.network, chatType: filter.chatType, unread: filter.unread ? 1 : undefined })),
+  chats: (filter: ColumnFilter & { unread?: boolean; preview?: boolean } = {}) =>
+    http<Chat[]>(
+      '/api/chats' +
+        qs({ network: filter.network, chatType: filter.chatType, unread: filter.unread ? 1 : undefined, preview: filter.preview ? 1 : undefined }),
+    ),
   feed: (filter: ColumnFilter, before?: number) =>
     http<FeedItem[]>('/api/feed' + qs({ ...filter, before, limit: 50 })),
   messages: (chatId: string, before?: number) =>

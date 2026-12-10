@@ -206,6 +206,25 @@ describe('GET /api/avatars/:accountId/:id', () => {
   });
 });
 
+describe('Store.listChats with previews', () => {
+  it('shows the latest top-level message, naming files without text', () => {
+    const store = new Store();
+    const chat: Chat = { id: 'fake:1/c', accountId: 'fake:1', network: 'telegram', title: 'C', type: 'dm', unread: 0, lastMessageAt: 3 };
+    store.upsertChat(chat);
+    store.upsertChat({ ...chat, id: 'fake:1/empty', lastMessageAt: 1 });
+    expect(store.listChats()[0].preview).toBeUndefined();
+    store.insertMessage({ ...msg('1', 'oi\n  tudo bem'), ts: 1 });
+    store.insertMessage({ ...msg('2', '', [{ kind: 'file', name: 'nota.pdf' }]), ts: 2 });
+    store.insertMessage({ ...msg('3', 'na thread'), ts: 3, threadId: 'fake:1/c/2' });
+    const [c, empty] = store.listChats({ preview: true });
+    expect(c.preview).toEqual({ author: 'Ana', text: '📎 nota.pdf', outgoing: false });
+    expect(empty.preview).toBeUndefined();
+    store.insertMessage({ ...msg('4', 'oi\n  tudo bem'), ts: 4 });
+    expect(store.listChats({ preview: true, network: 'telegram' })[0].preview?.text).toBe('oi tudo bem');
+    store.close();
+  });
+});
+
 describe('POST /api/chats/:id/files', () => {
   it('sends the raw body as a file with its name, type and caption', async () => {
     const store = new Store();

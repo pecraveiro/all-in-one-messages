@@ -40,6 +40,8 @@ export interface Chat {
   lastMessageAt: number;
   /** Network id whose profile picture represents the chat (a DM's person, a group's photo). */
   avatarId?: string;
+  /** Latest top-level message, for chat lists (only when asked for). */
+  preview?: { author: string; text: string; outgoing: boolean };
 }
 
 export interface Attachment {
