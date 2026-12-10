@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, type Person } from '../api';
+import { draftKey, loadDraftFiles, loadDraftText, saveDraftFiles, saveDraftText } from '../drafts';
 
 /** People per account, fetched once per page load. */
 const peopleCache = new Map<string, Promise<Person[]>>();
@@ -27,8 +28,16 @@ function mentionAt(text: string, caret: number) {
   return m ? { start: caret - m[2].length - 1, query: m[2].toLowerCase() } : undefined;
 }
 
-export function Composer({ chatId, threadId, autoFocus }: { chatId: string; threadId?: string; autoFocus?: boolean }) {
-  const [text, setText] = useState('');
+type ComposerProps = { chatId: string; threadId?: string; autoFocus?: boolean };
+
+/** Reply box; one instance per conversation/thread so each keeps its own draft. */
+export function Composer(props: ComposerProps) {
+  const key = draftKey(props.chatId, props.threadId);
+  return <DraftComposer key={key} draft={key} {...props} />;
+}
+
+function DraftComposer({ chatId, threadId, autoFocus, draft }: ComposerProps & { draft: string }) {
+  const [text, setText] = useState(() => loadDraftText(draft));
   const [caret, setCaret] = useState(0);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string>();
@@ -39,6 +48,25 @@ export function Composer({ chatId, threadId, autoFocus }: { chatId: string; thre
   const picker = useRef<HTMLInputElement>(null);
   const [files, setFiles] = useState<File[]>([]);
   const [dragging, setDragging] = useState(false);
+  const filesLoaded = useRef(false);
+
+  // Keep the draft across reloads: text right away, files once the stored ones are read.
+  useEffect(() => saveDraftText(draft, text), [draft, text]);
+  useEffect(() => {
+    let alive = true;
+    loadDraftFiles(draft).then((stored) => {
+      if (!alive) return;
+      filesLoaded.current = true;
+      // Always a new array, so files attached while loading get saved too.
+      setFiles((cur) => [...stored, ...cur]);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [draft]);
+  useEffect(() => {
+    if (filesLoaded.current) saveDraftFiles(draft, files);
+  }, [draft, files]);
 
   const addFiles = (list: Iterable<File>) => {
     const added = [...list];
