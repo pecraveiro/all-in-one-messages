@@ -192,8 +192,8 @@ describe('GET /api/avatars/:accountId/:id', () => {
     expect(fake.avatarCalls).toBe(1);
 
     fake.avatarFile = undefined;
-    expect((await get('U2')).statusCode).toBe(404);
-    expect((await get('U2')).statusCode).toBe(404);
+    expect((await get('U2')).statusCode).toBe(204);
+    expect((await get('U2')).statusCode).toBe(204);
     expect(fake.avatarCalls).toBe(2);
     await app.close();
   });
@@ -201,7 +201,7 @@ describe('GET /api/avatars/:accountId/:id', () => {
   it('refuses non-image pictures', async () => {
     const { fake, app, get } = await setup();
     fake.avatarFile = { data: Buffer.from('<svg onload=alert(1)>'), mime: 'image/svg+xml' };
-    expect((await get('U3')).statusCode).toBe(404);
+    expect((await get('U3')).statusCode).toBe(204);
     await app.close();
   });
 });

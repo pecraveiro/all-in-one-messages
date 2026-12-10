@@ -24,7 +24,7 @@ export function MessageCard({ item, onOpen, showChat = true }: { item: FeedItem;
       onClick={onOpen}
       className="flex w-full gap-2.5 border-b border-zinc-800 px-3 py-2.5 text-left hover:bg-zinc-900 focus:bg-zinc-900 focus:outline-none"
     >
-      <div className="relative mt-0.5">
+      <div className="relative mt-0.5 shrink-0 self-start">
         <Avatar accountId={item.accountId} id={item.authorId} name={item.author} size={34} />
         <span className="absolute -bottom-1 -right-1 rounded-full bg-zinc-950 p-px">
           <NetworkDot network={item.network} />
@@ -38,7 +38,7 @@ export function MessageCard({ item, onOpen, showChat = true }: { item: FeedItem;
         </div>
         {item.threadId && <div className="mt-0.5 text-[11px] text-zinc-500">↳ resposta em thread</div>}
         {item.text && (
-          <div className="mt-0.5 text-sm break-words text-zinc-300">
+          <div className="mt-0.5 line-clamp-6 text-sm text-zinc-300 [overflow-wrap:anywhere]">
             <RichText item={item} inert />
             {item.editedAt && <span className="ml-1 text-xs text-zinc-500">(editada)</span>}
           </div>

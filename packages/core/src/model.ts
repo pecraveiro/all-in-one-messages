@@ -19,13 +19,18 @@ export interface Account {
 }
 
 export interface LoginPrompt {
-  step: 'phone' | 'code' | 'password';
+  /** qr/pairing: WhatsApp links a device by scanning a QR code or typing a pairing code on the phone. */
+  step: 'phone' | 'code' | 'password' | 'qr' | 'pairing';
   /** e.g. the 2FA password hint. */
   hint?: string;
   /** Error from the previous attempt (wrong code, etc.). */
   error?: string;
   /** Phone number the code was sent to (code step), so the user can spot a typo. */
   phone?: string;
+  /** QR code contents to render (qr step). */
+  qr?: string;
+  /** Code to type on the phone (pairing step). */
+  code?: string;
 }
 
 export interface Chat {

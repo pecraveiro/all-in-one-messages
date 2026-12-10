@@ -149,7 +149,8 @@ export async function createServer(hub: Hub, store: Store, opts: ServerOptions =
         await writeFile(path + '.json', JSON.stringify({ mime: file?.mime, at: Date.now() }), { mode: 0o600 });
       }
     }
-    if (!file) return reply.code(404).header('cache-control', 'private, max-age=3600').send({ error: 'no avatar' });
+    // "No picture" is a normal answer (the UI shows initials): 204 keeps it out of the browser's error console.
+    if (!file) return reply.code(204).header('cache-control', 'private, max-age=3600').send();
     return reply
       .header('content-type', file.mime)
       .header('content-security-policy', "default-src 'none'; sandbox")
