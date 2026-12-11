@@ -5,6 +5,8 @@ import { Composer } from '../thread/Composer';
 import { MessageCard, NetworkDot, timeLabel } from './MessageCard';
 import { NetworkIcon } from '../icons';
 import { Avatar } from '../Avatar';
+import { NETWORKS } from '../api';
+import { tr, useI18n } from '../i18n';
 
 interface Props {
   column: ColumnModel;
@@ -15,16 +17,37 @@ interface Props {
   onRemove: () => void;
 }
 
+/**
+ * What a column is called, in the current language. Preset columns are named
+ * after their filter; a pinned chat keeps the chat's own name.
+ */
+export function columnTitle(column: ColumnModel) {
+  const t = tr();
+  const f = column.filter;
+  if (column.kind === 'chat' || f.chatId) return column.title;
+  if (column.kind === 'unread') return f.network ? `${t.unread} · ${NETWORKS[f.network].label}` : t.unread;
+  if (f.network) return NETWORKS[f.network].label;
+  if (f.chatType === 'dm') return t.dms;
+  if (f.chatType === 'group') return t.groups;
+  if (f.chatType === 'channel') return t.channels;
+  return t.recent;
+}
+
 export function Column({ column, reloadKey, onOpenChat, onMove, onRemove }: Props) {
+  const { t } = useI18n();
   return (
-    <section id={`column-${column.id}`} className="flex h-full w-[340px] shrink-0 flex-col border-r border-zinc-800 bg-zinc-950">
+    <section
+      id={`column-${column.id}`}
+      className="flex h-full w-full shrink-0 snap-start flex-col border-r border-zinc-800 bg-zinc-950 sm:w-[340px]"
+    >
       <header className="group flex items-center gap-2 border-b border-zinc-800 px-3 py-3">
         {column.filter.network && <NetworkIcon network={column.filter.network} size={16} />}
-        <h2 className="truncate text-sm font-semibold">{column.title}</h2>
-        <div className="ml-auto flex gap-1 text-zinc-500 opacity-0 transition group-hover:opacity-100">
-          <IconButton label="Mover para a esquerda" onClick={() => onMove(-1)}>‹</IconButton>
-          <IconButton label="Mover para a direita" onClick={() => onMove(1)}>›</IconButton>
-          <IconButton label="Remover coluna" onClick={onRemove}>×</IconButton>
+        <h2 className="truncate text-sm font-semibold">{columnTitle(column)}</h2>
+        {/* Always visible on touch screens; on hover (or keyboard focus) elsewhere. */}
+        <div className="ml-auto flex gap-1 text-zinc-500 transition [@media(hover:hover)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
+          <IconButton label={t.moveLeft} onClick={() => onMove(-1)}>‹</IconButton>
+          <IconButton label={t.moveRight} onClick={() => onMove(1)}>›</IconButton>
+          <IconButton label={t.removeColumn} onClick={onRemove}>×</IconButton>
         </div>
       </header>
       {column.kind === 'unread' ? (
@@ -38,7 +61,7 @@ export function Column({ column, reloadKey, onOpenChat, onMove, onRemove }: Prop
 
 function IconButton({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
   return (
-    <button aria-label={label} title={label} onClick={onClick} className="rounded px-1.5 text-base leading-none hover:bg-zinc-800 hover:text-zinc-100">
+    <button aria-label={label} title={label} onClick={onClick} className="rounded px-2 py-1 text-base leading-none hover:bg-zinc-800 hover:text-zinc-100 md:px-1.5 md:py-0">
       {children}
     </button>
   );
@@ -77,18 +100,19 @@ function FeedBody({ column, reloadKey, onOpenChat }: { column: ColumnModel; relo
   };
 
   const isChat = column.kind === 'chat' && column.filter.chatId;
+  const { t } = useI18n();
 
   return (
     <>
       <div className="scroll-thin flex-1 overflow-y-auto">
         {error && <p className="p-3 text-sm text-red-400">{error}</p>}
-        {!error && items.length === 0 && <p className="p-6 text-center text-sm text-zinc-500">Nenhuma mensagem ainda.</p>}
+        {!error && items.length === 0 && <p className="p-6 text-center text-sm text-zinc-500">{t.noMessages}</p>}
         {items.map((m) => (
           <MessageCard key={m.id} item={m} showChat={!isChat} onOpen={() => onOpenChat(m.chatId, m.threadId ?? (m.replyCount ? m.id : undefined))} />
         ))}
         {items.length >= 50 && !done && (
           <button onClick={loadMore} className="w-full py-3 text-xs text-zinc-400 hover:text-zinc-100">
-            Carregar mais
+            {t.loadMore}
           </button>
         )}
       </div>
@@ -100,6 +124,7 @@ function FeedBody({ column, reloadKey, onOpenChat }: { column: ColumnModel; relo
 function UnreadBody({ column, reloadKey, onOpenChat }: { column: ColumnModel; reloadKey: number; onOpenChat: (id: string, threadId?: string) => void }) {
   const [chats, setChats] = useState<Chat[]>([]);
   const filterKey = JSON.stringify(column.filter);
+  const { t } = useI18n();
 
   useEffect(() => {
     api.chats({ ...column.filter, unread: true }).then(setChats);
@@ -125,7 +150,7 @@ function UnreadBody({ column, reloadKey, onOpenChat }: { column: ColumnModel; re
 
   return (
     <div className="scroll-thin flex-1 overflow-y-auto">
-      {chats.length === 0 && <p className="p-6 text-center text-sm text-zinc-500">Tudo lido ✨</p>}
+      {chats.length === 0 && <p className="p-6 text-center text-sm text-zinc-500">{t.allCaughtUp}</p>}
       {chats.map((c) => (
         <button
           key={c.id}

@@ -51,20 +51,17 @@ export function NetworkIcon({ network, size = 14, className = '' }: { network: N
 }
 
 /** The AllInOne mark: three conversations merging into one feed. */
+/** Forest tile + gold bubble with three columns: the DigiProgressus palette (keep in sync with public/favicon.svg). */
 export function Logo({ size = 36 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" role="img" aria-label="AllInOne">
       <title>AllInOne</title>
-      <defs>
-        <linearGradient id="aio-bg" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#38BDF8" />
-          <stop offset="1" stopColor="#6366F1" />
-        </linearGradient>
-      </defs>
-      <rect width="64" height="64" rx="16" fill="url(#aio-bg)" />
-      <rect x="13" y="14" width="10" height="28" rx="5" fill="#fff" fillOpacity=".55" />
-      <rect x="27" y="14" width="10" height="36" rx="5" fill="#fff" />
-      <rect x="41" y="14" width="10" height="20" rx="5" fill="#fff" fillOpacity=".8" />
+      <rect width="64" height="64" rx="14" fill="#0F3B2E" />
+      <rect x="1.5" y="1.5" width="61" height="61" rx="12.5" fill="none" stroke="#D4A537" strokeOpacity="0.35" strokeWidth="3" />
+      <path d="M22 13H42A10 10 0 0 1 52 23V35A10 10 0 0 1 42 45H27L18 52V44.17A10 10 0 0 1 12 35V23A10 10 0 0 1 22 13Z" fill="#D4A537" />
+      <rect x="20" y="20" width="6" height="18" rx="3" fill="#0F3B2E" />
+      <rect x="29" y="20" width="6" height="18" rx="3" fill="#0F3B2E" />
+      <rect x="38" y="20" width="6" height="18" rx="3" fill="#0F3B2E" />
     </svg>
   );
 }

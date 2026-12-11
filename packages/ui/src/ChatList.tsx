@@ -3,6 +3,7 @@ import { api, NETWORKS, type Account, type Chat, type ServerEvent } from './api'
 import { Avatar } from './Avatar';
 import { NetworkIcon } from './icons';
 import { useLiveEvent } from './live';
+import { tr, useI18n } from './i18n';
 
 type Filter = 'all' | 'unread' | Account['network'];
 
@@ -18,15 +19,16 @@ const bareTitle = (c: Chat) => c.title.replace(/^[#🔒]/u, '');
 
 function timeLabel(ts: number) {
   if (!ts) return '';
+  const { locale } = tr();
   const d = new Date(ts);
   const now = new Date();
-  if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-  if (now.getTime() - ts < 6 * 24 * 3600 * 1000) return d.toLocaleDateString('pt-BR', { weekday: 'short' }).replace('.', '');
-  return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+  if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
+  if (now.getTime() - ts < 6 * 24 * 3600 * 1000) return d.toLocaleDateString(locale, { weekday: 'short' }).replace('.', '');
+  return d.toLocaleDateString(locale, { day: '2-digit', month: '2-digit' });
 }
 
 const byRecent = (a: Chat, b: Chat) => b.lastMessageAt - a.lastMessageAt;
-const byTitle = (a: Chat, b: Chat) => bareTitle(a).localeCompare(bareTitle(b), 'pt-BR');
+const byTitle = (a: Chat, b: Chat) => bareTitle(a).localeCompare(bareTitle(b), tr().locale);
 
 interface Section {
   key: string;
@@ -51,6 +53,7 @@ export function ChatList({
   reloadKey: number;
   onOpen: (chatId: string) => void;
 }) {
+  const { t, lang } = useI18n();
   const [chats, setChats] = useState<Chat[]>([]);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
@@ -84,7 +87,7 @@ export function ChatList({
                 lastMessageAt: m.ts,
                 preview: {
                   author: m.author,
-                  text: m.text.replace(/\s+/g, ' ').trim().slice(0, 140) || (m.attachments.length ? '📎 Anexo' : ''),
+                  text: m.text.replace(/\s+/g, ' ').trim().slice(0, 140) || (m.attachments.length ? tr().attachmentPreview : ''),
                   outgoing: m.outgoing,
                 },
               }
@@ -123,25 +126,26 @@ export function ChatList({
         const channels = mine.filter((c) => c.type === 'channel').sort(byTitle);
         // Group DMs (mpim) live with the DMs, as in Slack.
         const dms = mine.filter((c) => c.type !== 'channel').sort(byRecent);
-        if (channels.length) out.push({ key: `${a.id}:channels`, title: `${label} · Canais`, network: a.network, chats: channels, compact: true });
-        if (dms.length) out.push({ key: `${a.id}:dms`, title: `${label} · Mensagens diretas`, network: a.network, chats: dms, compact: true });
+        if (channels.length) out.push({ key: `${a.id}:channels`, title: `${label} · ${t.channels}`, network: a.network, chats: channels, compact: true });
+        if (dms.length) out.push({ key: `${a.id}:dms`, title: `${label} · ${t.dms}`, network: a.network, chats: dms, compact: true });
       } else {
         out.push({ key: a.id, title: label, network: a.network, chats: mine.sort(byRecent), compact: false });
       }
     }
     return out;
-  }, [chats, accounts, query, filter]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chats, accounts, query, filter, lang]);
 
   const networks = [...new Set(accounts.map((a) => a.network))];
   const unreadTotal = chats.filter((c) => c.unread > 0).length;
   const chips: { key: Filter; label: React.ReactNode }[] = [
-    { key: 'all', label: 'Todas' },
-    { key: 'unread', label: `Não lidas${unreadTotal ? ` ${unreadTotal}` : ''}` },
+    { key: 'all', label: t.all },
+    { key: 'unread', label: `${t.unread}${unreadTotal ? ` ${unreadTotal}` : ''}` },
     ...networks.map((n) => ({ key: n as Filter, label: <NetworkIcon network={n} size={13} /> })),
   ];
 
   return (
-    <aside className="flex w-[280px] shrink-0 flex-col border-r border-zinc-800/80 bg-zinc-900/40">
+    <aside className="absolute inset-0 z-20 flex flex-col bg-zinc-950 md:static md:z-auto md:w-[280px] md:shrink-0 md:border-r md:border-zinc-800/80 md:bg-zinc-900/40">
       <div className="space-y-2 border-b border-zinc-800 p-3">
         <div className="relative">
           <svg className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-zinc-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
@@ -152,17 +156,19 @@ export function ChatList({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => e.key === 'Escape' && setQuery('')}
-            placeholder="Buscar conversa"
-            className="w-full rounded-lg border border-zinc-800 bg-zinc-800/60 py-1.5 pl-8 pr-2 text-sm placeholder:text-zinc-500 focus:border-sky-500 focus:outline-none"
+            placeholder={t.searchChats}
+            aria-label={t.searchChats}
+            type="search"
+            className="w-full rounded-lg border border-zinc-800 bg-zinc-800/60 py-2 pl-8 pr-2 text-base placeholder:text-zinc-500 md:py-1.5 md:text-sm placeholder:text-zinc-500 focus:border-sky-500 focus:outline-none"
           />
         </div>
-        <div className="flex gap-1">
+        <div className="scroll-thin flex gap-1 overflow-x-auto">
           {chips.map((c) => (
             <button
               key={c.key}
               onClick={() => setFilter(c.key)}
-              title={c.key in NETWORKS ? `Só ${NETWORKS[c.key as Account['network']].label}` : undefined}
-              className={`flex h-6 items-center rounded-full px-2.5 text-xs transition ${
+              title={c.key in NETWORKS ? t.only(NETWORKS[c.key as Account['network']].label) : undefined}
+              className={`flex h-8 shrink-0 items-center rounded-full px-3 text-xs transition md:h-6 md:px-2.5 ${
                 filter === c.key ? 'bg-sky-600 text-white' : 'bg-zinc-800 text-zinc-400 hover:bg-zinc-700 hover:text-zinc-200'
               }`}
             >
@@ -201,7 +207,7 @@ export function ChatList({
         })}
         {sections.length === 0 && (
           <p className="px-4 py-6 text-center text-sm text-zinc-500">
-            {searching ? 'Nenhuma conversa encontrada.' : filter === 'unread' ? 'Tudo lido 🎉' : 'Nenhuma conversa ainda.'}
+            {searching ? t.noChatsFound : filter === 'unread' ? t.allRead : t.noChatsYet}
           </p>
         )}
       </div>
@@ -221,7 +227,7 @@ function CompactRow({ chat, active, onOpen }: { chat: Chat; active: boolean; onO
   const unread = chat.unread > 0;
   const isPrivate = chat.title.startsWith('🔒');
   return (
-    <button onClick={() => onOpen(chat.id)} title={chat.title} className={`${rowClass(active)} px-4 py-[5px] text-sm`}>
+    <button onClick={() => onOpen(chat.id)} title={chat.title} className={`${rowClass(active)} px-4 py-2 text-sm md:py-[5px]`}>
       {chat.type === 'dm' ? (
         <Avatar accountId={chat.accountId} id={chat.avatarId} name={chat.title} size={18} />
       ) : chat.type === 'group' && !chat.title.match(/^[#🔒]/u) ? (
@@ -244,7 +250,8 @@ function CompactRow({ chat, active, onOpen }: { chat: Chat; active: boolean; onO
 function RichRow({ chat, active, onOpen }: { chat: Chat; active: boolean; onOpen: (id: string) => void }) {
   const unread = chat.unread > 0;
   const p = chat.preview;
-  const who = p && (p.outgoing ? 'Você' : chat.type !== 'dm' ? p.author : undefined);
+  // Channel posts are signed by the channel itself: no need to repeat its name.
+  const who = p && (p.outgoing ? tr().you : chat.type !== 'dm' && p.author !== chat.title ? p.author : undefined);
   return (
     <button onClick={() => onOpen(chat.id)} className={`${rowClass(active)} px-3 py-2`}>
       <Avatar accountId={chat.accountId} id={chat.avatarId} name={chat.title} size={40} />

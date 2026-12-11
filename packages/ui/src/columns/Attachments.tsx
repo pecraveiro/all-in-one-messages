@@ -1,4 +1,5 @@
-import type { Attachment, FeedItem } from '../api';
+import type { FeedItem } from '../api';
+import { useI18n } from '../i18n';
 
 const mediaUrl = (messageId: string, download = false) =>
   `/api/media/${encodeURIComponent(messageId)}${download ? '?download=1' : ''}`;
@@ -15,17 +16,10 @@ export function formatSize(bytes?: number) {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-const LABEL: Record<Attachment['kind'], string> = {
-  image: 'Imagem',
-  video: 'Vídeo',
-  audio: 'Áudio',
-  file: 'Arquivo',
-  sticker: 'Figurinha',
-  other: 'Anexo',
-};
-
 /** Renders a message's attachments; `compact` for column cards, larger in the thread. */
 export function Attachments({ item, compact }: { item: FeedItem; compact?: boolean }) {
+  const { t } = useI18n();
+  const LABEL = t.attachment;
   const att = item.attachments[0];
   if (!att) return null;
   const mime = att.mime ?? '';
@@ -37,7 +31,7 @@ export function Attachments({ item, compact }: { item: FeedItem; compact?: boole
         alt={att.name ?? LABEL[att.kind]}
         loading="lazy"
         className={`mt-1.5 rounded-md bg-zinc-800 object-contain ${
-          att.kind === 'sticker' ? 'max-h-28' : compact ? 'max-h-40' : 'max-h-80'
+          att.kind === 'sticker' ? 'max-h-28' : compact ? 'max-h-40 max-w-full' : 'max-h-80 max-w-full'
         }`}
       />
     );
@@ -45,7 +39,7 @@ export function Attachments({ item, compact }: { item: FeedItem; compact?: boole
     return compact ? (
       img
     ) : (
-      <a href={mediaUrl(item.id)} target="_blank" rel="noreferrer" title="Abrir em tamanho real">
+      <a href={mediaUrl(item.id)} target="_blank" rel="noreferrer" title={t.openFullSize}>
         {img}
       </a>
     );
@@ -56,7 +50,7 @@ export function Attachments({ item, compact }: { item: FeedItem; compact?: boole
   }
 
   if (att.kind === 'video' && !compact && INLINE_VIDEO.test(mime) && (att.size ?? 0) <= MAX_INLINE_VIDEO) {
-    return <video controls preload="none" src={mediaUrl(item.id)} className="mt-1.5 max-h-80 rounded-md bg-black" />;
+    return <video controls preload="none" src={mediaUrl(item.id)} className="mt-1.5 max-h-80 max-w-full rounded-md bg-black" />;
   }
 
   const label = att.name ?? LABEL[att.kind];
@@ -71,7 +65,7 @@ export function Attachments({ item, compact }: { item: FeedItem; compact?: boole
   return compact ? (
     chip
   ) : (
-    <a href={mediaUrl(item.id, true)} title="Baixar" className="block hover:opacity-80">
+    <a href={mediaUrl(item.id, true)} title={t.download} className="block hover:opacity-80">
       {chip}
     </a>
   );

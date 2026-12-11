@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, type Person } from '../api';
+import { useI18n } from '../i18n';
+import { TOUCH_QUERY, useMediaQuery } from '../media';
 import { draftKey, loadDraftFiles, loadDraftText, saveDraftFiles, saveDraftText } from '../drafts';
 
 /** People per account, fetched once per page load. */
@@ -49,6 +51,9 @@ function DraftComposer({ chatId, threadId, autoFocus, draft }: ComposerProps & {
   const [files, setFiles] = useState<File[]>([]);
   const [dragging, setDragging] = useState(false);
   const filesLoaded = useRef(false);
+  const { t } = useI18n();
+  // On touch keyboards Enter adds a line; the send button sends.
+  const touch = useMediaQuery(TOUCH_QUERY);
 
   // Keep the draft across reloads: text right away, files once the stored ones are read.
   useEffect(() => saveDraftText(draft, text), [draft, text]);
@@ -71,7 +76,7 @@ function DraftComposer({ chatId, threadId, autoFocus, draft }: ComposerProps & {
   const addFiles = (list: Iterable<File>) => {
     const added = [...list];
     const big = added.filter((f) => f.size > MAX_FILE_BYTES);
-    setError(big.length ? `Arquivo grande demais (máx. 100 MB): ${big.map((f) => f.name).join(', ')}` : undefined);
+    setError(big.length ? t.fileTooBig(big.map((f) => f.name).join(', ')) : undefined);
     setFiles((cur) => [...cur, ...added.filter((f) => f.size <= MAX_FILE_BYTES)]);
     input.current?.focus();
   };
@@ -177,14 +182,14 @@ function DraftComposer({ chatId, threadId, autoFocus, draft }: ComposerProps & {
           {files.map((f, i) => (
             <li key={i} className="flex max-w-full items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-800 py-1 pl-2 pr-1 text-xs">
               <span aria-hidden>{f.type.startsWith('image/') ? '🖼️' : '📎'}</span>
-              <span className="truncate">{f.name || 'arquivo'}</span>
+              <span className="truncate">{f.name || t.file}</span>
               <span className="shrink-0 text-zinc-500">{sizeLabel(f.size)}</span>
               <button
                 type="button"
                 disabled={sending}
                 onClick={() => setFiles((cur) => cur.filter((x) => x !== f))}
                 className="shrink-0 rounded px-1 text-zinc-400 hover:bg-zinc-700 hover:text-zinc-100 disabled:opacity-40"
-                aria-label={`Remover ${f.name}`}
+                aria-label={t.removeFile(f.name)}
               >
                 ×
               </button>
@@ -197,9 +202,9 @@ function DraftComposer({ chatId, threadId, autoFocus, draft }: ComposerProps & {
         type="button"
         onClick={() => picker.current?.click()}
         disabled={sending}
-        title="Anexar arquivo"
-        aria-label="Anexar arquivo"
-        className="mb-0.5 shrink-0 rounded-md p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 disabled:opacity-40"
+        title={t.attachFile}
+        aria-label={t.attachFile}
+        className="mb-0.5 shrink-0 rounded-md p-2 md:p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 disabled:opacity-40"
       >
         <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
           <path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48" />
@@ -230,7 +235,7 @@ function DraftComposer({ chatId, threadId, autoFocus, draft }: ComposerProps & {
           if (!pasted.length) return;
           e.preventDefault();
           // Screenshots come in as "image.png": give them a distinct name.
-          addFiles(pasted.map((f) => (f.name === 'image.png' ? new File([f], `colado-${Date.now()}.png`, { type: f.type }) : f)));
+          addFiles(pasted.map((f) => (f.name === 'image.png' ? new File([f], `${t.pastedPrefix}-${Date.now()}.png`, { type: f.type }) : f)));
         }}
         onKeyDown={(e) => {
           if (suggestions.length) {
@@ -251,21 +256,32 @@ function DraftComposer({ chatId, threadId, autoFocus, draft }: ComposerProps & {
               return;
             }
           }
-          if (e.key === 'Enter' && !e.shiftKey) {
+          if (e.key === 'Enter' && !e.shiftKey && !touch) {
             e.preventDefault();
             send();
           }
         }}
         rows={2}
-        placeholder={
-          files.length
-            ? 'Legenda (opcional)… Enter envia'
-            : `${threadId ? 'Responder na thread' : 'Responder'}… (Enter envia, Shift+Enter quebra linha, @ menciona)`
-        }
-        className="min-w-0 flex-1 resize-none rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-sm placeholder:text-zinc-500 focus:border-sky-500 focus:outline-none"
+        placeholder={files.length ? t.captionPlaceholder : threadId ? t.replyThreadPlaceholder : t.replyPlaceholder}
+        title={touch ? undefined : t.keyboardHint}
+        enterKeyHint={touch ? 'enter' : 'send'}
+        className="min-w-0 flex-1 resize-none rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-base md:text-sm placeholder:text-zinc-500 focus:border-sky-500 focus:outline-none"
       />
+      <button
+        type="button"
+        onClick={send}
+        disabled={sending || (!text.trim() && !files.length)}
+        title={t.send}
+        aria-label={t.send}
+        className="mb-0.5 shrink-0 rounded-md bg-sky-600 p-2 text-white hover:bg-sky-500 disabled:bg-zinc-800 disabled:text-zinc-500 md:p-1.5"
+      >
+        <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+          <path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z" />
+        </svg>
+      </button>
       </div>
-      {sending && files.length > 0 && <p className="mt-1 text-xs text-zinc-500">Enviando {files.length > 1 ? `${files.length} arquivos` : 'arquivo'}…</p>}
+      {!touch && <p className="mt-1 hidden px-1 text-[11px] text-zinc-600 md:block">{t.keyboardHint}</p>}
+      {sending && files.length > 0 && <p className="mt-1 text-xs text-zinc-500">{t.sendingFiles(files.length)}</p>}
     </div>
   );
 }

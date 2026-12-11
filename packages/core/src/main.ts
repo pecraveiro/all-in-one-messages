@@ -46,7 +46,15 @@ if (process.env.WHATSAPP === '1') {
 }
 // The demo network fills the UI when nothing real is configured; force it with ALLINONE_DEMO=1/0.
 const demo = process.env.ALLINONE_DEMO ?? (connectors.length ? '0' : '1');
-if (demo === '1') connectors.push(new DemoConnector('wow'));
+// It shows up as one fake account per network; ALLINONE_DEMO_LANG=pt switches its content to Portuguese.
+if (demo === '1') {
+  const lang = process.env.ALLINONE_DEMO_LANG === 'pt' ? 'pt' : 'en';
+  connectors.push(
+    new DemoConnector('aurora', 9_000, { network: 'whatsapp', lang }),
+    new DemoConnector('aurora', 13_000, { network: 'slack', lang }),
+    new DemoConnector('aurora', 17_000, { network: 'telegram', lang }),
+  );
+}
 
 for (const c of connectors) {
   hub.add(c).catch((e) => app.log.error(e, `failed to start ${c.account.id}`));

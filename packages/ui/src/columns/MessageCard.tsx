@@ -3,22 +3,28 @@ import { Avatar } from '../Avatar';
 import { NetworkIcon } from '../icons';
 import { RichText } from '../RichText';
 import { Attachments } from './Attachments';
+import { tr, useI18n } from '../i18n';
 
 export const timeLabel = (ts: number) => {
+  const t = tr();
   const diff = Date.now() - ts;
-  if (diff < 60_000) return 'agora';
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} min`;
-  if (diff < 86_400_000) return new Date(ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-  return new Date(ts).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' });
+  if (diff < 60_000) return t.now;
+  if (diff < 3_600_000) return t.minutes(Math.floor(diff / 60_000));
+  if (diff < 86_400_000) return new Date(ts).toLocaleTimeString(t.locale, { hour: '2-digit', minute: '2-digit' });
+  return new Date(ts).toLocaleDateString(t.locale, { day: '2-digit', month: 'short' });
 };
 
 export function NetworkDot({ network }: { network: FeedItem['network'] }) {
   return <NetworkIcon network={network} size={14} />;
 }
 
-export const repliesLabel = (n: number) => `${n} ${n === 1 ? 'resposta' : 'respostas'}`;
+export const repliesLabel = (n: number) => tr().replies(n);
+
+/** The core stores the user's own name in Portuguese ("Você"); show it in the current language. */
+export const authorLabel = (item: Pick<FeedItem, 'author' | 'outgoing'>) => (item.outgoing ? tr().you : item.author);
 
 export function MessageCard({ item, onOpen, showChat = true }: { item: FeedItem; onOpen?: () => void; showChat?: boolean }) {
+  const { t } = useI18n();
   return (
     <button
       onClick={onOpen}
@@ -32,15 +38,15 @@ export function MessageCard({ item, onOpen, showChat = true }: { item: FeedItem;
       </div>
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5 text-xs text-zinc-400">
-          <span className={`truncate font-semibold ${item.outgoing ? 'text-sky-400' : 'text-zinc-100'}`}>{item.author}</span>
-          {showChat && item.chatType !== 'dm' && <span className="truncate text-zinc-500">· {item.chatTitle}</span>}
+          <span className={`truncate font-semibold ${item.outgoing ? 'text-sky-400' : 'text-zinc-100'}`}>{authorLabel(item)}</span>
+          {showChat && item.chatType !== 'dm' && item.chatTitle !== item.author && <span className="truncate text-zinc-500">· {item.chatTitle}</span>}
           <span className="ml-auto shrink-0 tabular-nums">{timeLabel(item.ts)}</span>
         </div>
-        {item.threadId && <div className="mt-0.5 text-[11px] text-zinc-500">↳ resposta em thread</div>}
+        {item.threadId && <div className="mt-0.5 text-[11px] text-zinc-500">{t.threadReply}</div>}
         {item.text && (
           <div className="mt-0.5 line-clamp-6 text-sm text-zinc-300 [overflow-wrap:anywhere]">
             <RichText item={item} inert />
-            {item.editedAt && <span className="ml-1 text-xs text-zinc-500">(editada)</span>}
+            {item.editedAt && <span className="ml-1 text-xs text-zinc-500">({t.edited})</span>}
           </div>
         )}
         <Attachments item={item} compact />

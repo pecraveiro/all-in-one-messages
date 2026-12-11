@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, applyChange, type Chat, type FeedItem, type ServerEvent } from '../api';
 import { Avatar } from '../Avatar';
 import { Attachments } from '../columns/Attachments';
-import { repliesLabel, timeLabel } from '../columns/MessageCard';
+import { authorLabel, repliesLabel, timeLabel } from '../columns/MessageCard';
+import { useI18n } from '../i18n';
 import { NetworkIcon } from '../icons';
 import { useLiveEvent } from '../live';
 import { RichText } from '../RichText';
@@ -20,6 +21,7 @@ interface Props {
 /** Side panel with one conversation (oldest message at the top), or one of its threads. */
 export function ThreadPanel({ chatId, threadId, onThread, onClose, onPin }: Props) {
   const [chat, setChat] = useState<Chat>();
+  const { t } = useI18n();
 
   useEffect(() => {
     api.chats().then((all) => setChat(all.find((c) => c.id === chatId)));
@@ -35,12 +37,23 @@ export function ThreadPanel({ chatId, threadId, onThread, onClose, onPin }: Prop
   useLiveEvent(onEvent);
 
   return (
-    <aside className="flex h-full w-[440px] shrink-0 flex-col border-l border-zinc-800 bg-zinc-900/60">
-      <header className="flex items-center gap-2.5 border-b border-zinc-800 px-4 py-3">
+    // Phones: full screen. Tablets and laptops: a drawer over the columns. Wide screens: a side panel.
+    <aside className="fixed inset-0 z-30 flex flex-col bg-zinc-900 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] md:left-auto md:w-[440px] md:border-l md:border-zinc-800 md:shadow-2xl md:shadow-black/60 xl:static xl:z-auto xl:h-full xl:shrink-0 xl:bg-zinc-900/60 xl:p-0 xl:shadow-none">
+      <header className="flex items-center gap-2.5 border-b border-zinc-800 px-3 py-3 md:px-4">
+        {!threadId && (
+          <button
+            aria-label={t.close}
+            onClick={onClose}
+            className="-ml-1 rounded px-1.5 py-0.5 text-lg leading-none text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 md:hidden"
+          >
+            ←
+          </button>
+        )}
         {threadId ? (
           <button
             onClick={() => onThread(undefined)}
-            title="Voltar para a conversa"
+            title={t.backToChat}
+            aria-label={t.backToChat}
             className="-ml-1 rounded px-1.5 py-0.5 text-lg leading-none text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
           >
             ←
@@ -56,16 +69,17 @@ export function ThreadPanel({ chatId, threadId, onThread, onClose, onPin }: Prop
           )
         )}
         <div className="min-w-0">
-          <h2 className="truncate font-semibold">{threadId ? 'Thread' : chat?.title ?? '…'}</h2>
+          <h2 className="truncate font-semibold">{threadId ? t.thread : chat?.title ?? '…'}</h2>
           {threadId && chat && <p className="truncate text-xs text-zinc-500">{chat.title}</p>}
         </div>
         <div className="ml-auto flex shrink-0 gap-1">
           {chat && !threadId && (
-            <button onClick={() => onPin(chat)} className="rounded px-2 py-1 text-xs text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100">
-              Fixar como coluna
+            <button onClick={() => onPin(chat)} title={t.pinAsColumn} className="rounded px-2 py-1 text-xs text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100">
+              <span className="sm:hidden">📌 {t.pin}</span>
+              <span className="hidden sm:inline">{t.pinAsColumn}</span>
             </button>
           )}
-          <button aria-label="Fechar" onClick={onClose} className="rounded px-2 py-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100">
+          <button aria-label={t.close} title={t.close} onClick={onClose} className="hidden rounded px-2 py-1 text-zinc-400 md:block hover:bg-zinc-800 hover:text-zinc-100">
             ×
           </button>
         </div>
@@ -128,14 +142,15 @@ function ThreadView({ chatId, threadId, chat }: { chatId: string; threadId: stri
   );
   useLiveEvent(onEvent);
 
+  const { t } = useI18n();
   const [first, ...replies] = messages;
   return (
     <>
-      <div className="scroll-thin flex-1 overflow-y-auto p-4">
+      <div className="scroll-thin flex-1 overflow-y-auto p-3 md:p-4">
         {first && <Bubble m={first} chat={chat} />}
         {first && (
           <div className="my-3 flex items-center gap-2 text-xs text-zinc-500">
-            <span>{replies.length ? repliesLabel(replies.length) : 'Nenhuma resposta ainda'}</span>
+            <span>{replies.length ? repliesLabel(replies.length) : t.noRepliesYet}</span>
             <span className="h-px flex-1 bg-zinc-800" />
           </div>
         )}
@@ -173,7 +188,7 @@ function MessageList({
   onThread: (id: string) => void;
 }) {
   return (
-    <div className="scroll-thin flex-1 space-y-2 overflow-y-auto p-4">
+    <div className="scroll-thin flex-1 space-y-2 overflow-y-auto p-3 md:p-4">
       {messages.map((m, i) => (
         <Bubble key={m.id} m={m} chat={chat} grouped={sameAuthor(messages[i - 1], m)} onThread={onThread} />
       ))}
@@ -187,19 +202,20 @@ const sameAuthor = (prev: FeedItem | undefined, m: FeedItem) =>
   Boolean(prev && prev.author === m.author && prev.outgoing === m.outgoing && m.ts - prev.ts < 5 * 60_000 && !prev.replyCount);
 
 function Bubble({ m, chat, grouped, onThread }: { m: FeedItem; chat?: Chat; grouped?: boolean; onThread?: (id: string) => void }) {
+  const { t } = useI18n();
   const showAuthor = !m.outgoing && chat?.type !== 'dm';
   return (
     <div className={`flex gap-2 ${m.outgoing ? 'justify-end' : ''} ${grouped ? '!mt-0.5' : ''}`}>
       {!m.outgoing && (
         <div className="w-8 shrink-0">{!grouped && <Avatar accountId={m.accountId} id={m.authorId} name={m.author} size={32} />}</div>
       )}
-      <div className="flex max-w-[82%] flex-col items-start">
-        <div className={`rounded-lg px-3 py-2 text-sm ${m.outgoing ? 'bg-sky-600 text-white' : 'bg-zinc-800'}`}>
-          {showAuthor && !grouped && <div className="mb-0.5 text-xs font-semibold text-zinc-400">{m.author}</div>}
+      <div className="flex min-w-0 max-w-[85%] flex-col items-start md:max-w-[82%]">
+        <div className={`max-w-full rounded-lg px-3 py-2 text-sm [overflow-wrap:anywhere] ${m.outgoing ? 'bg-sky-600 text-white' : 'bg-zinc-800'}`}>
+          {showAuthor && !grouped && <div className="mb-0.5 text-xs font-semibold text-zinc-400">{authorLabel(m)}</div>}
           {m.text && <RichText item={m} accent={m.outgoing} className="block" />}
           <Attachments item={m} />
           <div className={`mt-1 text-right text-[10px] ${m.outgoing ? 'text-sky-100/70' : 'text-zinc-500'}`}>
-            {m.editedAt && 'editada · '}
+            {m.editedAt && `${t.edited} · `}
             {timeLabel(m.ts)}
           </div>
         </div>

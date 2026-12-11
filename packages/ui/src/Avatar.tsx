@@ -6,7 +6,8 @@ const initials = (name: string) =>
   name
     .replace(/^[@#🔒]+/u, '')
     .split(/[\s._-]+/)
-    .filter(Boolean)
+    // Only words that start with a letter or digit: skips separators like "·" or "-".
+    .filter((w) => /^[\p{L}\p{N}]/u.test(w))
     .slice(0, 2)
     .map((w) => [...w][0]?.toUpperCase())
     .join('') || '?';

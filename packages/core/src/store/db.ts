@@ -38,9 +38,9 @@ CREATE TABLE IF NOT EXISTS columns (
 `;
 
 export const DEFAULT_COLUMNS: Column[] = [
-  { id: 'recent', kind: 'feed', title: 'Recentes', filter: {} },
-  { id: 'unread', kind: 'unread', title: 'Não lidas', filter: {} },
-  { id: 'dms', kind: 'feed', title: 'Mensagens diretas', filter: { chatType: 'dm' } },
+  { id: 'recent', kind: 'feed', title: 'Recent', filter: {} },
+  { id: 'unread', kind: 'unread', title: 'Unread', filter: {} },
+  { id: 'dms', kind: 'feed', title: 'Direct messages', filter: { chatType: 'dm' } },
 ];
 
 type Row = Record<string, unknown>;

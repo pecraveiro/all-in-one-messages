@@ -23,19 +23,21 @@ describe('Hub + Store with the demo connector', () => {
   it('syncs chats and history into the store', async () => {
     await setup();
     const chats = store.listChats();
-    expect(chats).toHaveLength(4);
-    expect(store.feed({}, { limit: 100 })).toHaveLength(20);
+    // The mixed demo: 4 WhatsApp + 4 Slack + 3 Telegram chats.
+    expect(chats).toHaveLength(11);
+    expect(store.feed({}, { limit: 100 })).toHaveLength(36);
   });
 
   it('filters the feed by chat type and chat id', async () => {
     await setup();
     const dms = store.feed({ chatType: 'dm' }, { limit: 100 });
-    expect(dms.length).toBe(10);
+    expect(dms.length).toBe(16);
     expect(dms.every((m) => m.chatType === 'dm')).toBe(true);
 
-    const chatId = store.listChats({ chatType: 'channel' })[0].id;
-    const items = store.feed({ chatId });
-    expect(items.every((m) => m.chatId === chatId && m.chatTitle === '#engenharia')).toBe(true);
+    const channel = store.listChats({ chatType: 'channel' })[0];
+    const items = store.feed({ chatId: channel.id });
+    expect(items.length).toBeGreaterThan(0);
+    expect(items.every((m) => m.chatId === channel.id && m.chatTitle === channel.title)).toBe(true);
   });
 
   it('returns the feed newest first and paginates with before', async () => {
@@ -61,12 +63,13 @@ describe('Hub + Store with the demo connector', () => {
 
   it('marks a chat as read', async () => {
     await setup();
-    const chat = store.listChats()[0];
-    store.upsertChat({ ...chat, unread: 3 });
-    expect(store.listChats({ unreadOnly: true })).toHaveLength(1);
+    const unread = store.listChats({ unreadOnly: true });
+    expect(unread.length).toBeGreaterThan(0);
 
-    await hub.markRead(chat.id);
-    expect(store.listChats({ unreadOnly: true })).toHaveLength(0);
+    await hub.markRead(unread[0].id);
+    const after = store.listChats({ unreadOnly: true });
+    expect(after).toHaveLength(unread.length - 1);
+    expect(after.some((c) => c.id === unread[0].id)).toBe(false);
   });
 
   it('persists columns and falls back to defaults', () => {
