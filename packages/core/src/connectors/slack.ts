@@ -315,7 +315,8 @@ export class SlackConnector implements Connector {
     await this.resolveNames(usersIn(m));
     const msg = mapSlackMessage(this.account.id, channel, m, this.me, this.nameOf);
     const chat = this.chats.get(chatId);
-    if (chat && !msg.outgoing) chat.unread += 1;
+    // Thread replies don't make the channel unread in Slack either.
+    if (chat && !msg.outgoing && !msg.threadId) chat.unread += 1;
     this.touch(chatId, msg.ts);
     this.emitter.emit('message', msg);
   }

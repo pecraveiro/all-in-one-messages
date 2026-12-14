@@ -377,6 +377,10 @@ export class WhatsAppConnector implements Connector {
     }
   }
 
+  private unreadOf(jid: string) {
+    return Number((this.db!.prepare('SELECT unread FROM chats WHERE jid = ?').get(jid) as Row | undefined)?.unread ?? 0);
+  }
+
   private hasChat(jid: string) {
     return Boolean(this.db!.prepare('SELECT 1 FROM chats WHERE jid = ?').get(jid));
   }
@@ -387,7 +391,14 @@ export class WhatsAppConnector implements Connector {
       const jid = this.canonSync(c.id, (c as { pnJid?: string }).pnJid);
       const patch: { title?: string; unread?: number; lastAt?: number } = {};
       if (c.name && isGroupJid(jid)) patch.title = c.name;
-      if (c.unreadCount != null) patch.unread = Math.max(0, c.unreadCount);
+      // History sync carries the real count. Live updates carry what Baileys
+      // added up for the messages it just processed (offline ones included),
+      // not the chat's total, so they only ever raise it; 0 is a read on
+      // another device. (-1, "marked unread" elsewhere, is left alone.)
+      if (c.unreadCount != null) {
+        if (!live || c.unreadCount === 0) patch.unread = Math.max(0, c.unreadCount);
+        else if (c.unreadCount > 0) patch.unread = Math.max(c.unreadCount, this.unreadOf(jid));
+      }
       if (c.conversationTimestamp != null) patch.lastAt = Number(c.conversationTimestamp) * 1000;
       this.upsertChat(jid, patch, live);
     }

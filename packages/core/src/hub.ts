@@ -49,6 +49,9 @@ export class Hub {
       const item = this.store.feedItem(msg.id);
       if (item) this.emit({ type: 'message', item });
       if (isNew && msg.threadId) this.bumpThread(msg.threadId);
+      // Connectors report the chat (with its new count) before the message;
+      // the shown count only includes the message once it is stored.
+      if (isNew && !msg.outgoing) this.emitChat(msg.chatId);
     });
 
     await connector.connect();
@@ -99,6 +102,11 @@ export class Hub {
   private saveChat(chat: Chat) {
     this.store.upsertChat(chat);
     this.emit({ type: 'chat', chat: this.store.getChat(chat.id) ?? chat });
+  }
+
+  private emitChat(chatId: string) {
+    const chat = this.store.getChat(chatId);
+    if (chat) this.emit({ type: 'chat', chat });
   }
 
   accounts(): Account[] {
@@ -202,10 +210,15 @@ export class Hub {
     return c?.listPeople ? c.listPeople() : [];
   }
 
+  /**
+   * Read here first, so the badge clears at once and stays cleared even if the
+   * network still reports the old count for a while (or the call fails).
+   */
   async markRead(chatId: string) {
-    await this.connectorFor(chatId).markRead(chatId);
-    const chat = this.store.getChat(chatId);
-    if (chat && chat.unread) this.saveChat({ ...chat, unread: 0 });
+    const connector = this.connectorFor(chatId);
+    this.store.markChatRead(chatId);
+    this.emitChat(chatId);
+    await connector.markRead(chatId);
   }
 
   async shutdown() {

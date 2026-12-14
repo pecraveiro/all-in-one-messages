@@ -10,7 +10,8 @@ CREATE TABLE IF NOT EXISTS chats (
   type TEXT NOT NULL,
   unread INTEGER NOT NULL DEFAULT 0,
   last_message_at INTEGER NOT NULL DEFAULT 0,
-  avatar_id TEXT
+  avatar_id TEXT,
+  read_at INTEGER
 );
 CREATE TABLE IF NOT EXISTS messages (
   id TEXT PRIMARY KEY,
@@ -45,13 +46,23 @@ export const DEFAULT_COLUMNS: Column[] = [
 
 type Row = Record<string, unknown>;
 
+/**
+ * Unread count as shown: what the network last reported, but never more than
+ * the incoming messages that arrived after the chat was read here. Networks
+ * often report a count that predates our own "mark as read" (Slack's
+ * conversations.info, WhatsApp's buffered chat updates, a resync after a
+ * reconnect), which would otherwise bring the badge back.
+ */
+const UNREAD = `CASE WHEN c.read_at IS NULL OR c.unread = 0 THEN c.unread ELSE MIN(c.unread,
+  (SELECT COUNT(*) FROM messages WHERE chat_id = c.id AND outgoing = 0 AND ts > c.read_at)) END`;
+
 const toChat = (r: Row): Chat => ({
   id: r.id as string,
   accountId: r.account_id as string,
   network: r.network as Chat['network'],
   title: r.title as string,
   type: r.type as Chat['type'],
-  unread: Number(r.unread),
+  unread: Number(r.eff_unread ?? r.unread),
   lastMessageAt: Number(r.last_message_at),
   ...(r.avatar_id ? { avatarId: r.avatar_id as string } : {}),
   ...(r.p_author != null ? { preview: { author: r.p_author as string, text: previewText(r), outgoing: Boolean(r.p_out) } } : {}),
@@ -110,6 +121,7 @@ export class Store {
     }
     const chatCols = (this.db.prepare('PRAGMA table_info(chats)').all() as Row[]).map((r) => r.name);
     if (!chatCols.includes('avatar_id')) this.db.exec('ALTER TABLE chats ADD COLUMN avatar_id TEXT');
+    if (!chatCols.includes('read_at')) this.db.exec('ALTER TABLE chats ADD COLUMN read_at INTEGER');
     this.db.exec('CREATE INDEX IF NOT EXISTS messages_thread ON messages(thread_id, ts)');
   }
 
@@ -123,6 +135,19 @@ export class Store {
            avatar_id = COALESCE(excluded.avatar_id, avatar_id)`,
       )
       .run(c.id, c.accountId, c.network, c.title, c.type, c.unread, c.lastMessageAt, c.avatarId ?? null);
+  }
+
+  /**
+   * Marks a chat read here. Later counts from the network only count messages
+   * newer than this (or than the newest stored one, if the clock is behind).
+   */
+  markChatRead(id: string, now = Date.now()) {
+    this.db
+      .prepare(
+        `UPDATE chats SET unread = 0,
+           read_at = MAX(?, COALESCE((SELECT MAX(ts) FROM messages WHERE chat_id = ?), 0)) WHERE id = ?`,
+      )
+      .run(now, id, id);
   }
 
   /**
@@ -210,7 +235,7 @@ export class Store {
   }
 
   getChat(id: string): Chat | undefined {
-    const r = this.db.prepare('SELECT * FROM chats WHERE id = ?').get(id) as Row | undefined;
+    const r = this.db.prepare(`SELECT c.*, ${UNREAD} AS eff_unread FROM chats c WHERE c.id = ?`).get(id) as Row | undefined;
     return r && toChat(r);
   }
 
@@ -219,13 +244,13 @@ export class Store {
     const args: (string | number)[] = [];
     if (filter.network) (where.push('c.network = ?'), args.push(filter.network));
     if (filter.chatType) (where.push('c.type = ?'), args.push(filter.chatType));
-    if (filter.unreadOnly) where.push('c.unread > 0');
+    if (filter.unreadOnly) where.push(`(${UNREAD}) > 0`);
     const preview = filter.preview
       ? `, m.author AS p_author, m.text AS p_text, m.outgoing AS p_out, m.attachments AS p_att FROM chats c
          LEFT JOIN messages m ON m.id = (
            SELECT id FROM messages WHERE chat_id = c.id AND thread_id IS NULL ORDER BY ts DESC LIMIT 1)`
       : ' FROM chats c';
-    const sql = `SELECT c.*${preview} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY c.last_message_at DESC`;
+    const sql = `SELECT c.*, ${UNREAD} AS eff_unread${preview} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY c.last_message_at DESC`;
     return (this.db.prepare(sql).all(...args) as Row[]).map(toChat);
   }
 

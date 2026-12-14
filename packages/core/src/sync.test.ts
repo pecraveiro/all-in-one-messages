@@ -110,6 +110,22 @@ describe('live sync: reads, edits, deletes', () => {
     expect(store.getChat('fake:1/c')!.unread).toBe(0);
     expect(events.some((e) => e.type === 'chat' && e.chat.unread === 0)).toBe(true);
   });
+  it('keeps a chat read here when the network reports a stale count', async () => {
+    await setup();
+    await hub.markRead('fake:1/c');
+    expect(store.getChat('fake:1/c')!.unread).toBe(0);
+    // e.g. Slack's conversations.info or a resync answering before the read lands.
+    fake.emitter.emit('chat', { ...fake.chat, unread: 5 });
+    expect(store.getChat('fake:1/c')!.unread).toBe(0);
+    expect(store.listChats({ unreadOnly: true })).toHaveLength(0);
+
+    // A message that arrives after the read does count.
+    fake.emitter.emit('chat', { ...fake.chat, unread: 6 });
+    fake.emitter.emit('message', { ...msg('3', 'nova'), ts: Date.now() + 1000 });
+    expect(store.getChat('fake:1/c')!.unread).toBe(1);
+    expect(events.at(-1)).toMatchObject({ type: 'chat', chat: { unread: 1 } });
+  });
+
   it('drops a chat the user left, with its messages', async () => {
     await setup();
     fake.emitter.emit('chatRemoved', 'fake:1/c');
