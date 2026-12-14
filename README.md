@@ -13,7 +13,7 @@ Telegram, Slack and WhatsApp side by side, in TweetDeck-style columns, running 1
 [![Local-first](https://img.shields.io/badge/local--first-no%20cloud-10b981)](#-privacy)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-ff69b4)](#-contributing)
 
-**English** · [Português (Brasil)](README.pt-BR.md)
+**English**
 
 <img src="docs/screenshots/en/desktop.png" alt="AllInOne on the desktop: WhatsApp customers, the Slack team and Telegram suppliers side by side" />
 
